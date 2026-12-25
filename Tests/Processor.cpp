@@ -2,6 +2,22 @@
 #include "ReferenceReader.h"
 #include <cstdlib>
 #include <cstdio>
+#include <cmath>
+
+static void checkParameter(HeavyMixMasterProcessor& unit, const char* id, float expected, int line)
+{
+    auto* raw = unit.apvts.getRawParameterValue(id);
+    const float actual = raw ? raw->load() : NAN;
+    // The host round-trip through a normalised float can round the last bits.
+    constexpr float tolerance = 1.e-5f;
+    if (!std::isfinite(actual) || std::abs(actual - expected) > tolerance)
+    {
+        std::fprintf(stderr, "Processor.cpp:%d parameter %s: expected %.9g, actual %.9g, tolerance %.9g\n", line, id,
+                     expected, actual, tolerance);
+        std::exit(1);
+    }
+}
+#define CHECK_PARAM(unit, id, expected) checkParameter(unit, id, expected, __LINE__)
 
 #define CHECK(x)                                                                                                     \
     do                                                                                                               \
@@ -64,14 +80,43 @@ int main()
     processor.locked[0] = true;
     CHECK(processor.proposalValid());
     processor.applyProposal(true, false);
-    CHECK(get("sensitivityDb") == 2 && get("conflictClear") == .8f);
+    CHECK_PARAM(processor, "sensitivityDb", 2.f);
+    CHECK_PARAM(processor, "conflictClear", .8f);
     processor.applyProposal(false, false);
-    CHECK(get("conflictClear") == .3f);
+    CHECK_PARAM(processor, "conflictClear", .3f);
     processor.applyProposal(true, true);
     CHECK(processor.committed);
     processor.applyProposal(false, true);
-    CHECK(get("conflictClear") == .3f);
+    CHECK_PARAM(processor, "conflictClear", .3f);
     processor.cancelProposal();
+    // A proposed -1 dB is a real correction even though -1 means "absent" for Focus.
+    processor.locked[0] = false;
+    set("bassFocus", .45f);
+    set("sensitivityDb", -2.5f);
+    for (float proposed : {-6.f, -3.f, -1.f, 0.f, 6.f})
+    {
+        processor.requestCalibration();
+        cal.sensitivity = proposed;
+        cal.clear = .8f;
+        cal.focus.fill(-1.f);
+        cal.focus[0] = .61f;
+        cal.state = Calibration::ready;
+        const float initialDrums = get("drumsFocus");
+        processor.applyProposal(true, false);
+        CHECK(processor.comparing);
+        CHECK_PARAM(processor, "sensitivityDb", proposed);
+        CHECK_PARAM(processor, "drumsFocus", .61f);
+        CHECK_PARAM(processor, "bassFocus", .45f);
+        processor.applyProposal(false, false);
+        CHECK_PARAM(processor, "sensitivityDb", -2.5f);
+        processor.applyProposal(true, true);
+        CHECK_PARAM(processor, "sensitivityDb", proposed);
+        processor.applyProposal(false, true);
+        CHECK_PARAM(processor, "sensitivityDb", -2.5f);
+        CHECK_PARAM(processor, "drumsFocus", initialDrums);
+        CHECK_PARAM(processor, "conflictClear", .3f);
+        processor.cancelProposal();
+    }
     juce::MidiBuffer midi;
     set("quality", 0);
     for (int channels : {1, 2})
@@ -163,7 +208,8 @@ int main()
     set("roomComp", .5f);
     CHECK(processor.saveUserPreset(preset.getFile()));
     set("roomComp", 0);
-    CHECK(processor.loadUserPreset(preset.getFile()) && get("roomComp") == .5f);
+    CHECK(processor.loadUserPreset(preset.getFile()));
+    CHECK_PARAM(processor, "roomComp", .5f);
     set("role", 0);
     auto legacy = processor.apvts.copyState();
     for (auto id : engine::ids)
@@ -172,7 +218,7 @@ int main()
     CHECK(legacy.createXml()->writeTo(preset.getFile()));
     set("resDepth", .6f);
     CHECK(processor.loadUserPreset(preset.getFile()));
-    CHECK(get("resDepth") == 0);
+    CHECK_PARAM(processor, "resDepth", 0);
     for (auto id :
          {"quality", "width", "fizz", "subLock", "grit", "adaptive", "separation", "legacyGrit", "masterOnly"})
         legacy.removeChild(legacy.getChildWithProperty("id", id), nullptr);
@@ -182,11 +228,14 @@ int main()
     CHECK(legacy.createXml()->writeTo(preset.getFile()));
     set("grit", 1);
     CHECK(processor.loadUserPreset(preset.getFile()));
-    CHECK(get("grit") == 0 && get("quality") == 0 && get("width") == 100);
-    CHECK(get("role") == 0 && get("mixGroup") == 1 && get("masterPunch") == .75f);
+    CHECK_PARAM(processor, "grit", 0);
+    CHECK(get("quality") == 0);
+    CHECK_PARAM(processor, "width", 100);
+    CHECK(get("role") == 0 && get("mixGroup") == 1);
+    CHECK_PARAM(processor, "masterPunch", .75f);
     CHECK(preset.getFile().replaceWithText("<PARAMETERS><PARAM id=\"role\" value=\"nan\"/></PARAMETERS>"));
     CHECK(!processor.loadUserPreset(preset.getFile()));
-    CHECK(get("masterPunch") == .75f);
+    CHECK_PARAM(processor, "masterPunch", .75f);
     juce::MemoryBlock state;
     processor.getStateInformation(state);
     set("role", 5);
@@ -214,12 +263,13 @@ int main()
     change(r2, "fizz", 0);
     set("masterPunch", 0);
     CHECK(processor.groupScene(0, false) == 3);
-    CHECK(r1.apvts.getRawParameterValue("tightness")->load() == .5f);
-    CHECK(r1.apvts.getRawParameterValue("fizz")->load() == .2f &&
-          r2.apvts.getRawParameterValue("fizz")->load() == .7f);
+    CHECK_PARAM(r1, "tightness", .5f);
+    CHECK_PARAM(r1, "fizz", .2f);
+    CHECK_PARAM(r2, "fizz", .7f);
     change(r2, "mixGroup", 2);
     set("masterPunch", 0);
-    CHECK(processor.groupScene(0, false) < 0 && get("masterPunch") == 0);
+    CHECK(processor.groupScene(0, false) < 0);
+    CHECK_PARAM(processor, "masterPunch", 0);
     change(r2, "mixGroup", 1);
     processor.setStateInformation(state.getData(), int(state.getSize()));
     CHECK(processor.storedCount(0) == 3 && processor.groupScene(0, false) == 3);

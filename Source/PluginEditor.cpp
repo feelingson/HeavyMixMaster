@@ -535,7 +535,7 @@ void HeavyMixMasterEditor::paintContent(juce::Graphics& g)
     g.drawText("HEAVY MIX MASTER", 28, 12, 174, 20, juce::Justification::left);
     g.setColour(juce::Colour(0xff8a92a0));
     g.setFont(juce::FontOptions(10.0f));
-    g.drawText("v1.6.0  |  METAL MIXING SUITE", 28, 31, 174, 14, juce::Justification::left);
+    g.drawText("v1.6.1  |  METAL MIXING SUITE", 28, 31, 174, 14, juce::Justification::left);
 
     auto drawCard = [&g](juce::Rectangle<float> r, const juce::String& title)
     {

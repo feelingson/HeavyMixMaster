@@ -226,6 +226,20 @@ static void testBus()
     std::array<std::atomic<float>, kNumBands> curve{};
     for (auto& v : curve)
         v = 0;
+    CHECK(Calibration::hasValue(0, -6.f));
+    CHECK(Calibration::hasValue(0, -1.f));
+    CHECK(Calibration::hasValue(0, 0.f));
+    CHECK(Calibration::hasValue(0, 6.f));
+    CHECK(!Calibration::hasValue(0, NAN));
+    CHECK(!Calibration::hasValue(0, INFINITY));
+    CHECK(!Calibration::hasValue(0, -7.f));
+    CHECK(!Calibration::hasValue(9, 0.f));
+    for (size_t i = 1; i < 9; ++i)
+    {
+        CHECK(!Calibration::hasValue(i, -1.f));
+        CHECK(Calibration::hasValue(i, 0.f));
+        CHECK(Calibration::hasValue(i, 1.f));
+    }
     Calibration c;
     c.state = Calibration::requested;
     for (int j = 0; j < 499; ++j)
@@ -238,6 +252,13 @@ static void testBus()
     c.collect(bus, 0, 1, 48000, 48000, .15f, curve);
     c.collect(bus, 0, 1, 48000, 192000, 0, curve);
     CHECK(c.state == Calibration::noSignal && c.validMs == 1000);
+    b->publish(bands, .95f, 0, 0, 0, 3, second);
+    bus.aggregate(3, 10);
+    c.state = Calibration::requested;
+    c.collect(bus, 0, 0, 48000, 240000, .35f, curve);
+    CHECK(c.state == Calibration::ready && c.sensitivity < 0 && Calibration::hasValue(0, c.sensitivity));
+    CHECK(!Calibration::hasValue(3, c.focus[1]) && Calibration::hasValue(4, c.focus[2]));
+    std::printf("Signed sensitivity %.4f dB and inactive Focus OK\n", c.sensitivity);
     b->publish(bands, .2f, -1, 125, int(R::Bass), 4, second, 0, 7);
     bus.aggregate(4, 10);
     CHECK(riff.issues == 7 && bus.localFlags == 7);

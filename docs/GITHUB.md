@@ -19,6 +19,10 @@
 
 [Загрузка файлов](https://docs.github.com/en/repositories/working-with-files/managing-files/adding-a-file-to-a-repository) · [Скачивание артефактов](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 
-## Обновление существующего репозитория
+## Обновление существующего репозитория до 1.6.1
 
-Перенесите содержимое архива в корень через Add file → Upload files. Проверьте раздел Actions. Если в нём остался старый Build macOS AU Plugin, откройте существующий .github/workflows/build-au.yml через Edit и замените содержимое текстом из docs/build-au.yml.txt. Этот файл дублирует актуальный сценарий для Finder. После установки нового сценария номер пакета определяется автоматически по CMakeLists.txt. Не создавайте второй параллельный workflow.
+1. Распакуйте HeavyMixMaster-1.6.1-GitHub.zip. Откройте каталог с README.md. В Finder нажмите ⌘⇧. для отображения скрытых файлов.
+2. В корне ветки main выберите Add file → Upload files. Перетащите всё содержимое сразу, сохранив каталоги Source, Tests, docs и .github. Не добавляйте внешнюю папку с названием версии.
+3. Проверьте путь .github/workflows/build-au.yml в списке. Подтвердите изменения. Если скрытый файл пропущен, откройте существующий build-au.yml через Edit, замените весь текст содержимым [копии из этого архива](build-au.yml.txt) и сохраните. У текущего и предыдущего сценариев одинаковое имя Build macOS AU. Проверяйте содержимое файла.
+4. В правильном сценарии есть проверка ctest.xml и шаг Collect failure logs. Строки continue-on-error у CTest нет. Команда lipo получает файл перед -verify_arch. При расхождении рабочей и запасной копий сценарий 1.6.1 выводит предупреждение.
+5. Откройте Actions для последнего коммита. Успешный запуск публикует HeavyMixMaster-1.6.1-macOS-Universal-AU.zip. Статус Cancelled до начала первого шага не сообщает о результате компиляции. При необходимости запустите Run workflow для последней версии main.

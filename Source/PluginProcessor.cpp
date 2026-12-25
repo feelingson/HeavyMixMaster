@@ -1545,7 +1545,7 @@ void HeavyMixMasterProcessor::applyProposal(bool useNew, bool commit)
     if (!proposalValid())
         return;
     for (size_t i = 0; i < before.size(); ++i)
-        if (!locked[i] && after[i] >= 0)
+        if (!locked[i] && Calibration::hasValue(i, after[i]))
         {
             auto* p = apvts.getParameter(calIds[i]);
             p->beginChangeGesture();

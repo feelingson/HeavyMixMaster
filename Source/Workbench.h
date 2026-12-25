@@ -327,7 +327,8 @@ class Workbench final : public juce::Component
                 const int y = 150 + 44 * int(i);
                 text(32, y, 281, p.apvts.getParameter(p.calIds[i])->getName(64));
                 text(320, y, 137, S(ok ? p.before[i] : p.apvts.getRawParameterValue(p.calIds[i])->load(), 2));
-                text(476, y, 130, ok && p.after[i] >= 0 ? S(p.after[i], 2) : "--", p.locked[i] ? muted : green);
+                text(476, y, 130, ok && Calibration::hasValue(i, p.after[i]) ? S(p.after[i], 2) : "--",
+                     p.locked[i] ? muted : green);
             }
             S live;
             for (size_t i = 1; i < kNumRoles; ++i)

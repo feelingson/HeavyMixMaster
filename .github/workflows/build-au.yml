@@ -36,8 +36,12 @@ jobs:
       - name: Configure JUCE and CMake
         run: |
           set -euo pipefail
+          if ! cmp -s .github/workflows/build-au.yml docs/build-au.yml.txt; then
+            echo "::warning::The backup docs/build-au.yml.txt differs from the active workflow. Check both files before copying."
+          fi
           version=$(awk '/^project[(]HeavyMixMaster VERSION / {gsub(/[)]/,"",$3);print $3}' CMakeLists.txt)
-          test -n "$version"
+          [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          echo "Building HeavyMixMaster $version from $GITHUB_SHA"
           echo "PACKAGE=HeavyMixMaster-$version-macOS-Universal-AU.zip" >> "$GITHUB_ENV"
           xcodebuild -version
           cmake --version
@@ -50,14 +54,31 @@ jobs:
           cmake --build build --config Release --parallel 3 --target HeavyMixMaster_AU HmmDspTests HmmMetalTests HmmSafetyTests HmmEngineTests HmmProcessorTests
 
       - name: Test DSP, processor, presets and snapshots
-        continue-on-error: true
         run: |
-          ctest --test-dir build -C Release --output-on-failure --no-tests=error --timeout 180
+          set -euo pipefail
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error --timeout 180 \
+            --output-junit "$RUNNER_TEMP/ctest.xml"
+          python3 - "$RUNNER_TEMP/ctest.xml" <<'PYTHON'
+          import sys
+          import xml.etree.ElementTree as ET
+          required = {"dsp", "metal", "safety", "engine", "processor"}
+          cases = ET.parse(sys.argv[1]).findall(".//testcase")
+          passed = {c.get("name") for c in cases if c.get("status") == "run"
+                    and all(c.find(tag) is None for tag in ("failure", "error", "skipped"))}
+          missing = sorted(required - passed)
+          if missing:
+              sys.exit("Missing or incomplete tests: " + ", ".join(missing))
+          print("Required tests passed:", ", ".join(sorted(required)))
+          PYTHON
 
       - name: Sign and package with macOS permissions
         run: |
           set -euo pipefail
-          test -d "$AU"
+          if [[ ! -d "$AU" ]]; then
+            echo "::error::Missing AU bundle at $AU"
+            find build -name '*.component' -print
+            exit 1
+          fi
           codesign --force --sign - "$AU"
           mkdir -p dist
           ditto -c -k --keepParent "$AU" "dist/$PACKAGE"
@@ -87,6 +108,7 @@ jobs:
 
           auval -v aufx HvMx HvAu 2>&1 | tee "$RUNNER_TEMP/auval.log"
           grep -F 'AU VALIDATION SUCCEEDED' "$RUNNER_TEMP/auval.log"
+          echo "Universal AU · 5 required tests passed · auval passed" >> "$GITHUB_STEP_SUMMARY"
           shasum -a 256 "dist/$PACKAGE" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Downloadable AU
@@ -95,3 +117,15 @@ jobs:
           path: dist/${{ env.PACKAGE }}
           archive: false
           if-no-files-found: error
+
+      - name: Collect failure logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: HeavyMixMaster-diagnostics
+          path: |
+            build/Testing/Temporary/LastTest.log
+            ${{ runner.temp }}/ctest.xml
+            ${{ runner.temp }}/auval.log
+          if-no-files-found: warn
+          retention-days: 7

@@ -6,6 +6,13 @@ class Calibration
   public:
     static constexpr std::array<const char*, 7> ids{"drumsFocus", "bassFocus",   "riff1Focus", "riff2Focus",
                                                     "soloFocus",  "vocalsFocus", "synthFocus"};
+    // Only Focus fields use -1 for an inactive role. Sensitivity is signed.
+    static bool hasValue(size_t index, float value) noexcept
+    {
+        if (!std::isfinite(value) || index >= 2 + ids.size())
+            return false;
+        return index == 0 ? (value >= -6.f && value <= 6.f) : (value >= 0.f && value <= 1.f);
+    }
     enum State
     {
         idle,
