@@ -1,4 +1,4 @@
-# Сборка HeavyMixMaster 1.5.0
+# Сборка HeavyMixMaster 1.6.0
 
 [Главная](../README.md) · [Руководство](../USER_MANUAL.md) · [Результаты испытаний](../RELEASES.md)
 
@@ -16,7 +16,7 @@
 | Verify | Наличие AU, подпись, код регистрации и раздел FAIL в выводе auval |
 | Downloadable AU | Права Actions, доступное хранилище и срок хранения артефактов |
 
-Используйте Re-run failed jobs для временного сбоя. Если ошибка повторяется, приложите номер коммита, этап и фрагмент лога без личных данных. При обновлении версии синхронизируйте CMakeLists.txt, заголовок редактора и PACKAGE в workflow.
+Используйте Re-run failed jobs для временного сбоя. Если ошибка повторяется, приложите номер коммита, этап и фрагмент лога без личных данных. При обновлении версии синхронизируйте CMakeLists.txt, заголовок редактора и документацию. Workflow читает номер из CMakeLists.txt.
 
 ## Сборка на Mac
 
@@ -24,7 +24,7 @@
 
 ```sh
 cmake -S . -B build -DHMM_TESTS=ON -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release --target HeavyMixMaster_AU HmmDspTests HmmMetalTests HmmProcessorTests -j4
+cmake --build build --config Release --target HeavyMixMaster_AU HmmDspTests HmmMetalTests HmmSafetyTests HmmEngineTests HmmProcessorTests -j4
 ctest --test-dir build -C Release --output-on-failure
 ```
 
@@ -42,3 +42,7 @@ c++ -std=c++17 -O2 -pthread -ISource Tests/Metal.cpp -o /tmp/hmm-metal-test
 ```
 
 [План разработки и проверки AU](../ROADMAP.md)
+
+Тест safety проверяет лимитеры, сброс, границы автоматизации и отдельную оценку пика с интерполяцией 16×. Команда для отдельного запуска — `c++ -std=c++17 -O2 -ISource Tests/Safety.cpp -o /tmp/hmm-safety && /tmp/hmm-safety`.
+
+Тест engine проверяет нейтральность, обработку в стерео, разностные сигналы, детектор серии, новую роль и чтение снимков двух поколений. Для отдельного запуска используйте `c++ -std=c++17 -O2 -ISource Tests/Engine.cpp -o /tmp/hmm-engine && /tmp/hmm-engine`.

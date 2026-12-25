@@ -18,3 +18,7 @@
 Подходящие темы репозитория — `audio-unit`, `logic-pro`, `juce`, `audio-plugin`, `dsp`, `mixing`, `mastering`, `metal`.
 
 [Загрузка файлов](https://docs.github.com/en/repositories/working-with-files/managing-files/adding-a-file-to-a-repository) · [Скачивание артефактов](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+
+## Обновление существующего репозитория
+
+Перенесите содержимое архива в корень через Add file → Upload files. Проверьте раздел Actions. Если в нём остался старый Build macOS AU Plugin, откройте существующий .github/workflows/build-au.yml через Edit и замените содержимое текстом из docs/build-au.yml.txt. Этот файл дублирует актуальный сценарий для Finder. После установки нового сценария номер пакета определяется автоматически по CMakeLists.txt. Не создавайте второй параллельный workflow.

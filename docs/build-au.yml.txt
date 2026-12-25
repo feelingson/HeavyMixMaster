@@ -1,0 +1,81 @@
+name: Build macOS AU
+
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['**.md', 'docs/**']
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: au-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  universal:
+    name: Universal AU · tests · auval
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      AU: build/HeavyMixMaster_artefacts/Release/AU/HeavyMixMaster.component
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Configure JUCE and CMake
+        run: |
+          version=$(awk '/^project[(]HeavyMixMaster VERSION / {gsub(/[)]/,"",$3);print $3}' CMakeLists.txt)
+          test -n "$version"
+          echo "PACKAGE=HeavyMixMaster-$version-macOS-Universal-AU.zip" >> "$GITHUB_ENV"
+          xcodebuild -version
+          cmake --version
+          cmake -S . -B build -DHMM_TESTS=ON -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+
+      - name: Build plug-in and tests
+        run: |
+          cmake --build build --config Release --parallel 3 --target HeavyMixMaster_AU HmmDspTests HmmMetalTests HmmSafetyTests HmmEngineTests HmmProcessorTests
+
+      - name: Test DSP, processor, presets and snapshots
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error --timeout 180
+
+      - name: Sign and package with macOS permissions
+        run: |
+          test -d "$AU"
+          codesign --force --sign - "$AU"
+          mkdir dist
+          ditto -c -k --keepParent "$AU" "dist/$PACKAGE"
+          unzip -tq "dist/$PACKAGE"
+
+      - name: Verify the extracted component and run auval
+        run: |
+          folder="$HOME/Library/Audio/Plug-Ins/Components"
+          mkdir -p "$folder"
+          ditto -x -k "dist/$PACKAGE" "$folder"
+          plugin="$folder/HeavyMixMaster.component"
+          test -x "$plugin/Contents/MacOS/HeavyMixMaster"
+          lipo -verify_arch arm64 x86_64 "$plugin/Contents/MacOS/HeavyMixMaster"
+          codesign --verify --strict --verbose=2 "$plugin"
+          for attempt in {1..10}; do
+            auval -a > "$RUNNER_TEMP/available.txt" || true
+            if grep -E 'aufx[[:space:]]+HvMx[[:space:]]+HvAu' "$RUNNER_TEMP/available.txt"; then break; fi
+            sleep 2
+          done
+          auval -v aufx HvMx HvAu 2>&1 | tee "$RUNNER_TEMP/auval.log"
+          grep -F 'AU VALIDATION SUCCEEDED' "$RUNNER_TEMP/auval.log"
+          shasum -a 256 "dist/$PACKAGE" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Downloadable AU
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/${{ env.PACKAGE }}
+          archive: false
+          if-no-files-found: error

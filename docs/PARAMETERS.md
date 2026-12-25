@@ -1,12 +1,12 @@
-# 52 параметра HeavyMixMaster 1.5.0
+# 66 параметров HeavyMixMaster 1.6.0
 
 [Главная](../README.md) · [Применение по ролям](../USER_MANUAL.md)
 
-Порядок регистрации в [процессоре](../Source/PluginProcessor.cpp). Последние 11 ручек определены в [Production.h](../Source/Production.h). Указаны исходные значения до загрузки сессии, жанра или пресета. Для списков индекс начинается с нуля. Интерфейс показывает подмножество параметров по роли. Измерители, снимки, команды бейджей и настройки интерфейса в эту таблицу не входят.
+Порядок регистрации в [процессоре](../Source/PluginProcessor.cpp). Ручки 42–52 определены в [Production.h](../Source/Production.h). Указаны исходные значения до загрузки сессии, жанра или пресета. Для списков индекс начинается с нуля. Интерфейс показывает подмножество параметров по роли. Измерители, снимки, команды бейджей и настройки интерфейса в эту таблицу не входят.
 
 | № | ID | Имя в хосте | Диапазон или варианты | По умолчанию |
 |---|---|---|---|---|
-| 1 | `role` | Track Role | Master Hub / Full Drums / Kick / Snare / Toms / Overheads / Bass / Riff Guitar 1 / Riff Guitar 2 / Solo Guitar / Vocals / Synth / FX / Cymbals | Master Hub |
+| 1 | `role` | Track Role | Master Hub / Full Drums / Kick / Snare / Toms / Overheads / Bass / Riff Guitar 1 / Riff Guitar 2 / Solo Guitar / Vocals / Synth / FX / Cymbals / Room | Master Hub |
 | 2 | `mixGroup` | Mix Group | Group A / Group B / Group C / Group D | Group A |
 | 3 | `preset` | Genre Preset | Modern Metal / Djent / Classic Rock / Industrial | Modern Metal |
 | 4 | `oversampling` | Master Oversampling | 1x / 2x / 4x | 2x |
@@ -58,3 +58,19 @@
 | 50 | `impact` | Drum Impact | 0 … 1 | 0 |
 | 51 | `preserve` | Preserve | 0 … 1 | 0 |
 | 52 | `tempoRelease` | Tempo Rel. | 0 … 1 | 0 |
+| 53 | `resDepth` | Resonance Depth | 0 … 1 | 0 |
+| 54 | `resSharp` | Sharpness | 0 … 1 | 0 |
+| 55 | `resAttack` | Attack | 0 … 1 | 0 |
+| 56 | `resRelease` | Release | 0 … 1 | 0 |
+| 57 | `doubleKick` | Double Kick | 0 … 1 | 0 |
+| 58 | `tightness` | Guitar Tightness | 0 … 1 | 0 |
+| 59 | `translation` | Bass Translation | 0 … 1 | 0 |
+| 60 | `snareBody` | Snare Body | 0 … 1 | 0 |
+| 61 | `snareRing` | Ring Suppress | 0 … 1 | 0 |
+| 62 | `snareSnap` | Snare Snap | 0 … 1 | 0 |
+| 63 | `snareSustain` | Sustain | 0 … 1 | 0 |
+| 64 | `roomComp` | Room Comp | 0 … 1 | 0 |
+| 65 | `roomRumble` | Rumble Cut | 0 … 1 | 0 |
+| 66 | `roomSpace` | Room Space | 0 … 1 | 0 |
+
+Параметры 53–66 определены в [Engine.h](../Source/Engine.h). Обе кнопки прослушивания работают только при удержании.
