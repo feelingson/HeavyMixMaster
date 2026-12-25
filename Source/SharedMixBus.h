@@ -21,6 +21,7 @@ enum class TrackRole : int
     Vocals,
     SynthFX,
     Cymbals,
+    Room,
     Count
 };
 
@@ -67,6 +68,8 @@ inline RoleCleanupSpec getCleanupSpecForRole(TrackRole role) noexcept
         return {90.0f, 14000.0f};
     case TrackRole::Toms:
         return {65.0f, 10000.0f};
+    case TrackRole::Room:
+        return {35.f, 17500.f};
     case TrackRole::Cymbals:
         return {550.f, 18000.f};
     case TrackRole::Overheads:
@@ -140,8 +143,9 @@ static constexpr std::array<TonalTarget, 4> kGenreTonalTargets = {
      {{-1.0f, 1.0f, 1.0f, -0.5f, -3.0f, -4.5f, -5.0f, -4.5f, -4.0f, -3.0f, -2.0f, -1.0f, -0.5f, 0.0f, -1.0f, -3.0f},
       {5.5f, 6.5f, 6.0f, 4.5f, 2.0f, 0.5f, 0.0f, 0.5f, 1.0f, 2.0f, 3.0f, 4.0f, 4.5f, 5.0f, 4.0f, 2.5f}}}};
 
-inline constexpr std::array<const char*, kNumRoles> roleNames{
-    "HUB", "DRUMS", "KICK", "SNARE", "TOMS", "OH", "BASS", "RIFF 1", "RIFF 2", "SOLO", "VOCAL", "SYNTH", "CYMB"};
+inline constexpr std::array<const char*, kNumRoles> roleNames{"HUB",   "DRUMS", "KICK",   "SNARE",  "TOMS",
+                                                              "OH",    "BASS",  "RIFF 1", "RIFF 2", "SOLO",
+                                                              "VOCAL", "SYNTH", "CYMB",   "ROOM"};
 
 static_assert(std::atomic<float>::is_always_lock_free && std::atomic<int>::is_always_lock_free &&
               std::atomic<uint32_t>::is_always_lock_free);
@@ -277,6 +281,8 @@ struct MixGroupBus
         {
             auto& f = cache[index];
             const auto& slot = slots[index];
+            if (slot.token.load(std::memory_order_acquire) == 0)
+                continue;
             if (!slot.read(f) && slot.token.load() != f.id)
                 continue;
             const auto role = f.id & 255u;
@@ -403,6 +409,7 @@ struct MixGroupBus
         case TrackRole::Snare:
         case TrackRole::Toms:
         case TrackRole::Cymbals:
+        case TrackRole::Room:
         case TrackRole::Overheads:
             return drumsFocus.load(std::memory_order_relaxed);
         case TrackRole::Bass:

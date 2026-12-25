@@ -27,7 +27,7 @@ HeavyMixMasterEditor::HeavyMixMasterEditor(HeavyMixMasterProcessor& p)
     addAndMakeVisible(contentView);
 
     roleBox.addItemList({"Master Hub", "Full Drums", "Kick", "Snare", "Toms", "Overheads", "Bass", "Riff Guitar 1",
-                         "Riff Guitar 2", "Solo Guitar", "Vocals", "Synth / FX", "Cymbals"},
+                         "Riff Guitar 2", "Solo Guitar", "Vocals", "Synth / FX", "Cymbals", "Room"},
                         1);
     contentView.addAndMakeVisible(roleBox);
     roleAttach = std::make_unique<ComboAttach>(processorRef.apvts, "role", roleBox);
@@ -185,6 +185,24 @@ HeavyMixMasterEditor::HeavyMixMasterEditor(HeavyMixMasterProcessor& p)
     sepLink = bind(sepKnob, sepLabel, "Kick Sep.", "separation", 0);
     for (size_t i = 0; i < tools.size(); ++i)
         toolLinks[i] = bind(tools[i], toolLabels[i], production::names[i], production::ids[i], 0);
+    contentView.addAndMakeVisible(engineBtn);
+    engineBtn.setBounds(408, 14, 110, 26);
+    engineBtn.setClickingTogglesState(true);
+    engineBtn.onClick = [this] { updateEngine(); };
+    contentView.addChildComponent(engineBox);
+    engineBox.setBounds(15, 62, 790, 666);
+    engineBox.setText("METAL ENGINE");
+    engineBox.setInterceptsMouseClicks(true, true);
+    engineBox.addAndMakeVisible(hearCut);
+    engineBox.addAndMakeVisible(hearAdded);
+    hearCut.onStateChange = [this] { processorRef.auditionEngine = hearCut.isDown() ? 1 : 0; };
+    hearAdded.onStateChange = [this] { processorRef.auditionEngine = hearAdded.isDown() ? 2 : 0; };
+    for (size_t j = 0; j < engine::count; ++j)
+    {
+        fxLinks[j] = bind(fx[j], fxNames[j], engine::names[j], engine::ids[j], 0);
+        engineBox.addAndMakeVisible(fx[j]);
+        engineBox.addAndMakeVisible(fxNames[j]);
+    }
     referenceBtn.onClick = [this] { loadReference(); };
     clearRef.onClick = [this]
     {
@@ -218,6 +236,7 @@ HeavyMixMasterEditor::HeavyMixMasterEditor(HeavyMixMasterProcessor& p)
 HeavyMixMasterEditor::~HeavyMixMasterEditor()
 {
     stopTimer();
+    processorRef.auditionEngine = 0;
     panel.dismiss();
     if (refJob)
         refJob->state = -2;
@@ -382,9 +401,40 @@ void HeavyMixMasterEditor::updateLocalization()
     outTrimLabel.setText(tr(ru, "Output Trim", "Выход"), juce::dontSendNotification);
 }
 
+void HeavyMixMasterEditor::updateEngine()
+{
+    bool open = engineBtn.getToggleState() && currentRole != TrackRole::MasterHub;
+    engineBox.setVisible(open);
+    processorRef.auditionEngine = 0;
+    if (open)
+    {
+        engineBox.toFront(false);
+        int y = 55;
+        for (size_t j = 0; j < engine::count; ++j)
+        {
+            bool on = engine::applies(j, currentRole);
+            fxNames[j].setVisible(on);
+            fx[j].setVisible(on);
+            if (on)
+            {
+                fxNames[j].setBounds(42, y, 184, 30);
+                fx[j].setBounds(232, y, 510, 30);
+                y += 56;
+            }
+        }
+        hearCut.setBounds(44, 562, 310, 38);
+        hearAdded.setBounds(410, 562, 310, 38);
+        hearAdded.setVisible(currentRole == TrackRole::Bass);
+    }
+}
 void HeavyMixMasterEditor::updateVisibility()
 {
     const bool isMaster = (currentRole == TrackRole::MasterHub);
+    savePresetBtn.setVisible(true);
+    loadPresetBtn.setVisible(true);
+    engineBtn.setVisible(!isMaster);
+    engineBtn.setToggleState(false, juce::dontSendNotification);
+    updateEngine();
     showTools.setVisible(isMaster);
     if (!isMaster)
         panel.dismiss();
@@ -392,14 +442,14 @@ void HeavyMixMasterEditor::updateVisibility()
     classic.setVisible(currentRole == TrackRole::Bass);
 
     for (auto* c : std::initializer_list<juce::Component*>{
-             &calibrate,       &quality,        &widthLabel,        &widthKnob,      &referenceBtn,  &clearRef,
-             &presetBox,       &savePresetBtn,  &loadPresetBtn,     &bypassToggle,   &osBox,         &limiterToggle,
-             &msToggle,        &cleanupToggle,  &matchBypassToggle, &autoRmsToggle,  &autoLvlToggle, &resetLufsBtn,
-             &analyzerModeBtn, &clearSlider,    &clearLabel,        &sensSlider,     &sensLabel,     &palmMuteSlider,
-             &palmMuteLabel,   &drumsSlider,    &drumsLabel,        &bassSlider,     &bassLabel,     &riff1Slider,
-             &riff1Label,      &riff2Slider,    &riff2Label,        &soloSlider,     &soloLabel,     &vocalsSlider,
-             &vocalsLabel,     &synthSlider,    &synthLabel,        &monoBassSlider, &monoBassLabel, &punchSlider,
-             &punchLabel,      &limDriveSlider, &limDriveLabel,     &ceilingSlider,  &ceilingLabel})
+             &calibrate,         &quality,        &widthLabel,    &widthKnob,      &referenceBtn,    &clearRef,
+             &presetBox,         &bypassToggle,   &osBox,         &limiterToggle,  &msToggle,        &cleanupToggle,
+             &matchBypassToggle, &autoRmsToggle,  &autoLvlToggle, &resetLufsBtn,   &analyzerModeBtn, &clearSlider,
+             &clearLabel,        &sensSlider,     &sensLabel,     &palmMuteSlider, &palmMuteLabel,   &drumsSlider,
+             &drumsLabel,        &bassSlider,     &bassLabel,     &riff1Slider,    &riff1Label,      &riff2Slider,
+             &riff2Label,        &soloSlider,     &soloLabel,     &vocalsSlider,   &vocalsLabel,     &synthSlider,
+             &synthLabel,        &monoBassSlider, &monoBassLabel, &punchSlider,    &punchLabel,      &limDriveSlider,
+             &limDriveLabel,     &ceilingSlider,  &ceilingLabel})
     {
         c->setVisible(isMaster);
     }
@@ -485,7 +535,7 @@ void HeavyMixMasterEditor::paintContent(juce::Graphics& g)
     g.drawText("HEAVY MIX MASTER", 28, 12, 174, 20, juce::Justification::left);
     g.setColour(juce::Colour(0xff8a92a0));
     g.setFont(juce::FontOptions(10.0f));
-    g.drawText("v1.5.0  |  METAL MIXING SUITE", 28, 31, 174, 14, juce::Justification::left);
+    g.drawText("v1.6.0  |  METAL MIXING SUITE", 28, 31, 174, 14, juce::Justification::left);
 
     auto drawCard = [&g](juce::Rectangle<float> r, const juce::String& title)
     {
@@ -522,18 +572,18 @@ void HeavyMixMasterEditor::paintContent(juce::Graphics& g)
                                 : !count                   ? juce::Colour(0xff424653)
                                 : c.duckGrDb.load() < -.5f ? juce::Colour(0xffff6843)
                                                            : juce::Colour(0xff59c482);
-            const int x = 28 + 64 * (int(i) - 1);
+            const int x = 28 + 59 * (int(i) - 1);
             g.setColour(colour.withAlpha(.18f));
-            g.fillRoundedRectangle(float(x), 86, 60, 20, 4);
+            g.fillRoundedRectangle(float(x), 86, 56, 20, 4);
             g.setColour(colour);
-            g.drawRoundedRectangle(float(x), 86, 60, 20, 4, 1);
+            g.drawRoundedRectangle(float(x), 86, 56, 20, 4, 1);
             g.setFont(juce::FontOptions(10.f, juce::Font::bold));
             juce::String label(roleNames[i]);
             if (cmd)
                 label += cmd == 1 ? " B" : " D";
             else if (count > 1)
                 label += " x" + juce::String(count);
-            g.drawText(label, x, 86, 60, 20, juce::Justification::centred);
+            g.drawText(label, x, 86, 56, 20, juce::Justification::centred);
         }
         // Карточка 2 (Левая): Баланс, калибровка и Palm-Mute
         drawCard({16.0f, 120.0f, 404.0f, 344.0f},
@@ -1010,8 +1060,8 @@ void HeavyMixMasterEditor::badgeClick(const juce::MouseEvent& event)
 {
     if (currentRole != TrackRole::MasterHub || event.y < 86 || event.y >= 106 || event.x < 28)
         return;
-    const int idx = (event.x - 28) / 64 + 1;
-    if (idx >= int(kNumRoles) || (event.x - 28) % 64 >= 60)
+    const int idx = (event.x - 28) / 59 + 1;
+    if (idx >= int(kNumRoles) || (event.x - 28) % 59 >= 56)
         return;
     const bool delta = event.mods.isCommandDown();
     if (delta && !isDuckedRole(TrackRole(idx)))
@@ -1042,6 +1092,8 @@ void HeavyMixMasterEditor::updateTools()
     const bool ru = lastLang == 1;
     if (panel.isVisible())
         panel.sync();
+    hearCut.setButtonText(tr(ru, "Hold: removed resonances", "Удерживать · вырезы"));
+    hearAdded.setButtonText(tr(ru, "Hold: added harmonics", "Удерживать · гармоники"));
     showTools.setButtonText(tr(ru, "TOOLS", "АНАЛИЗ"));
     auto& cal = processorRef.calibration;
     const int status = cal.state.load();

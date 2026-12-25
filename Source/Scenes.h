@@ -9,11 +9,11 @@
 #include <algorithm>
 #include <cstdint>
 
-// The schema follows the unchanged 1.3 parameter order. Save one instance's
+// The schema follows the 1.3 parameter order with 14 appended engine controls. Save one instance's
 // data in that instance's host state. Never identify duplicate tracks by role.
 namespace scenes
 {
-constexpr size_t parameterCount = 52;
+constexpr size_t parameterCount = 66;
 struct Part
 {
     std::string capture;
@@ -21,7 +21,7 @@ struct Part
     std::array<float, parameterCount> values{};
     bool valid() const
     {
-        if (capture.empty() || capture.size() > 64 || group < 0 || group > 3 || role < 0 || role > 12 ||
+        if (capture.empty() || capture.size() > 64 || group < 0 || group > 3 || role < 0 || role > 13 ||
             members < 1 || members > 65 || index < 0 || index >= members)
             return false;
         for (float x : values)
@@ -35,7 +35,7 @@ struct Part
             return {};
         std::ostringstream stream;
         stream.imbue(std::locale::classic());
-        stream << "HMM1 " << capture << " " << group << " " << role << " " << members << " " << index
+        stream << "HMM2 " << capture << " " << group << " " << role << " " << members << " " << index
                << std::setprecision(9);
         for (float x : values)
             stream << " " << x;
@@ -49,10 +49,11 @@ struct Part
         input.imbue(std::locale::classic());
         Part p;
         std::string schema;
-        if (!(input >> schema >> p.capture >> p.group >> p.role >> p.members >> p.index) || schema != "HMM1")
+        if (!(input >> schema >> p.capture >> p.group >> p.role >> p.members >> p.index) ||
+            (schema != "HMM1" && schema != "HMM2") || (schema == "HMM1" && p.role > 12))
             return {};
-        for (float& x : p.values)
-            if (!(input >> x))
+        for (size_t j = 0; j < (schema == "HMM1" ? 52 : parameterCount); ++j)
+            if (!(input >> p.values[j]))
                 return {};
         input >> std::ws;
         if (!input.eof() || !p.valid())

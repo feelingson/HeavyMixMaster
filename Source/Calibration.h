@@ -53,7 +53,7 @@ class Calibration
                 const float v = bus.channels[i].env.load();
                 if (v > .003f)
                     live.fetch_or(1 << i);
-                levels[i <= 5 || i == 12 ? 0 : i - 5] += double(v) * v * n;
+                levels[i <= 5 || i >= 12 ? 0 : i - 5] += double(v) * v * n;
             }
             for (size_t b = 0; b < kNumBands; ++b)
             {

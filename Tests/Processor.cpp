@@ -159,7 +159,20 @@ int main()
     processor.hasReference = false;
     CHECK(processor.loadUserPreset(preset.getFile()));
     CHECK(processor.hasReference && processor.reference[5].load() == 3);
+    set("role", 13);
+    set("roomComp", .5f);
+    CHECK(processor.saveUserPreset(preset.getFile()));
+    set("roomComp", 0);
+    CHECK(processor.loadUserPreset(preset.getFile()) && get("roomComp") == .5f);
+    set("role", 0);
     auto legacy = processor.apvts.copyState();
+    for (auto id : engine::ids)
+        legacy.removeChild(legacy.getChildWithProperty("id", id), nullptr);
+    CHECK(legacy.getNumChildren() == 52);
+    CHECK(legacy.createXml()->writeTo(preset.getFile()));
+    set("resDepth", .6f);
+    CHECK(processor.loadUserPreset(preset.getFile()));
+    CHECK(get("resDepth") == 0);
     for (auto id :
          {"quality", "width", "fizz", "subLock", "grit", "adaptive", "separation", "legacyGrit", "masterOnly"})
         legacy.removeChild(legacy.getChildWithProperty("id", id), nullptr);
@@ -191,14 +204,17 @@ int main()
         change(*r, "role", 7);
         change(*r, "mixGroup", 1);
     }
+    change(r1, "tightness", .5f);
     change(r1, "fizz", .2f);
     change(r2, "fizz", .7f);
     CHECK(processor.groupScene(0, true) == 3);
     processor.getStateInformation(state);
+    change(r1, "tightness", 0);
     change(r1, "fizz", 0);
     change(r2, "fizz", 0);
     set("masterPunch", 0);
     CHECK(processor.groupScene(0, false) == 3);
+    CHECK(r1.apvts.getRawParameterValue("tightness")->load() == .5f);
     CHECK(r1.apvts.getRawParameterValue("fizz")->load() == .2f &&
           r2.apvts.getRawParameterValue("fizz")->load() == .7f);
     change(r2, "mixGroup", 2);

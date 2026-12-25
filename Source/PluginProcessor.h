@@ -5,6 +5,7 @@
 #include "Scenes.h"
 #include "Diagnostics.h"
 #include "Production.h"
+#include "Engine.h"
 #include "Lookahead.h"
 #include "BypassDelay.h"
 #include "DynamicPeakFilter.h"
@@ -54,6 +55,7 @@ class HeavyMixMasterProcessor : public juce::AudioProcessor
     bool saveUserPreset(const juce::File& targetFile);
     bool loadUserPreset(const juce::File& sourceFile);
 
+    std::atomic<int> auditionEngine{0};
     std::atomic<bool> duplicate{false};
     Calibration calibration;
     diagnostic::Display metrics, refMetrics;
@@ -124,7 +126,7 @@ class HeavyMixMasterProcessor : public juce::AudioProcessor
     BypassDelay bypassDelay;
     bool published = false;
     float dryMix = -1, fastHit = 0;
-    int64_t expected = -1;
+    safety::Transport transport;
     bool satelliteBypassed = false;
     void updateOversamplingState(TrackRole role, int osMode, int quality);
     SatelliteSlot* slot = nullptr;
@@ -133,6 +135,8 @@ class HeavyMixMasterProcessor : public juce::AudioProcessor
     Lookahead ahead;
     production::Kick kick;
     production::Tone tone;
+    engine::Unit engineUnit;
+    std::array<std::atomic<float>*, engine::count> engineParams{};
     double hostTempo = 0;
     std::array<std::atomic<float>*, production::toolCount> toolParams{};
     std::array<float, production::toolCount> knobs{};

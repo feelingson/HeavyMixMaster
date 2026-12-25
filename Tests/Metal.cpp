@@ -297,6 +297,25 @@ static void testQuad()
 
 int main()
 {
+    for (int count : {16, 32, 64})
+    {
+        MixGroupBus bus;
+        std::array<float, kNumBands> powers{};
+        powers.fill(.002f);
+        std::array<uint32_t, 64> ids{};
+        for (int i = 0; i < count; ++i)
+            CHECK(bus.acquire(TrackRole::Bass, ids[i]) == &bus.slots[i]);
+        for (uint32_t n = 0; n < 1000; ++n)
+        {
+            for (int i = 0; i < count; ++i)
+                bus.slots[i].publish(powers, .1f, 0, 0, 0, n, ids[i]);
+            bus.aggregate(n, 3);
+            CHECK(bus.roleData(TrackRole::Bass).count == count);
+        }
+        bus.aggregate(1005, 3);
+        CHECK(!bus.roleData(TrackRole::Bass).active);
+    }
+    std::puts("16/32/64 slots OK");
     for (int rate : {44100, 48000, 96000, 192000})
         testRate(rate);
     std::vector<scenes::Part> parts(3);

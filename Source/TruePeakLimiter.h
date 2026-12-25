@@ -1,4 +1,5 @@
 #pragma once
+#include "SignalSafety.h"
 #include <cmath>
 #include <algorithm>
 #include <array>
@@ -6,6 +7,8 @@
 // Brickwall True-Peak Limiter (4-точечная кубическая интерполяция Catmull-Rom, поддержка 1x/2x/4x OS)
 class TruePeakLimiter
 {
+    safety::Ramp boostRamp, limitRamp;
+
   public:
     void prepare(double newSampleRate)
     {
@@ -16,12 +19,16 @@ class TruePeakLimiter
     void setSampleRate(double newSampleRate) noexcept
     {
         sampleRate = std::max(8000.0, newSampleRate);
+        boostRamp.prepare(sampleRate);
+        limitRamp.prepare(sampleRate);
         relFastCoeff = 1.0f - std::exp(-1.0f / (0.045f * static_cast<float>(sampleRate)));
     }
 
     void reset()
     {
-        gain = 1.0f;
+        gain = 1;
+        boostRamp.reset();
+        limitRamp.reset();
         lastGrDb = 0.0f;
         histL.fill(0.0f);
         histR.fill(0.0f);
@@ -36,8 +43,8 @@ class TruePeakLimiter
             return;
         }
 
-        const float inputGain = std::pow(10.0f, std::clamp(driveDb, 0.0f, 12.0f) / 20.0f);
-        const float ceilingLin = std::pow(10.0f, std::clamp(ceilingDb, -6.0f, -0.05f) / 20.0f);
+        const float driveTarget = std::pow(10.0f, std::clamp(driveDb, 0.0f, 12.0f) / 20.0f);
+        const float limitTarget = std::pow(10.0f, std::clamp(ceilingDb, -6.0f, -0.05f) / 20.0f);
 
         auto estimateTruePeak = [](std::array<float, 4>& h, float x) noexcept -> float
         {
@@ -59,10 +66,13 @@ class TruePeakLimiter
             return std::max(peak, std::abs(x));
         };
 
+        boostRamp.set(driveTarget);
+        limitRamp.set(limitTarget, true);
         float minGain = 1.0f;
 
         for (int i = 0; i < numSamples; ++i)
         {
+            const float inputGain = boostRamp.tick(), ceilingLin = limitRamp.tick();
             const float sL = left[i] * inputGain;
             const float sR = (right != nullptr) ? (right[i] * inputGain) : sL;
 

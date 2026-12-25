@@ -13,6 +13,8 @@ HeavyMixMasterProcessor::HeavyMixMasterProcessor()
 {
     for (size_t i = 0; i < toolParams.size(); ++i)
         toolParams[i] = apvts.getRawParameterValue(production::ids[i]);
+    for (size_t j = 0; j < engine::count; ++j)
+        engineParams[j] = apvts.getRawParameterValue(engine::ids[j]);
     for (auto& v : reference)
         v.store(0);
     for (auto& v : localSpectrum)
@@ -39,7 +41,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout HeavyMixMasterProcessor::cre
     params.push_back(std::make_unique<juce::AudioParameterChoice>(
         "role", "Track Role",
         juce::StringArray{"Master Hub", "Full Drums", "Kick", "Snare", "Toms", "Overheads", "Bass", "Riff Guitar 1",
-                          "Riff Guitar 2", "Solo Guitar", "Vocals", "Synth / FX", "Cymbals"},
+                          "Riff Guitar 2", "Solo Guitar", "Vocals", "Synth / FX", "Cymbals", "Room"},
         0));
 
     params.push_back(std::make_unique<juce::AudioParameterChoice>(
@@ -118,6 +120,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout HeavyMixMasterProcessor::cre
     for (size_t i = 0; i < production::toolCount; ++i)
         params.push_back(std::make_unique<juce::AudioParameterFloat>(Id{production::ids[i], 4}, production::names[i],
                                                                      0.f, 1.f, 0.f));
+    for (size_t j = 0; j < engine::count; ++j)
+        params.push_back(
+            std::make_unique<juce::AudioParameterFloat>(Id{engine::ids[j], 5}, engine::names[j], 0.f, 1.f, 0.f));
     return {params.begin(), params.end()};
 }
 
@@ -132,10 +137,12 @@ bool HeavyMixMasterProcessor::isBusesLayoutSupported(const BusesLayout& layouts)
 
 void HeavyMixMasterProcessor::resetAllFilters()
 {
+    bypassDelay.reset();
     dryMix = -1;
     fastHit = 0;
     kick.prepare(currentSampleRate);
     tone.prepare(currentSampleRate);
+    engineUnit.prepare(currentSampleRate);
     width.reset();
     bass.reset();
     fizz.reset();
@@ -221,6 +228,7 @@ void HeavyMixMasterProcessor::updateOversamplingState(TrackRole role, int osMode
 void HeavyMixMasterProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     detachBus();
+    transport = {};
     currentSampleRate = sampleRate;
     width.prepare(sampleRate);
     bass.prepare(sampleRate);
@@ -306,33 +314,42 @@ void HeavyMixMasterProcessor::processChunks(juce::AudioBuffer<float>& buffer, bo
     hostTempo = 0;
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
+        {
             if (auto bpm = pos->getBpm())
                 hostTempo = *bpm;
-    if (auto* play = getPlayHead())
-        if (auto pos = play->getPosition())
             if (auto sample = pos->getTimeInSamples())
             {
-                if (pos->getIsPlaying())
-                {
-                    if (expected != -1 && expected != *sample)
-                    {
-                        analyzer.reset();
-                        envFollower = fastHit = 0;
-                        if (published && lastRole == TrackRole::MasterHub)
+                bool cycle = false;
+                if (pos->getIsLooping() && transport.valid && *sample < transport.next && hostTempo > 0)
+                    if (auto loop = pos->getLoopPoints())
+                        if (auto ppq = pos->getPpqPosition())
                         {
-                            auto& bus = mixBus->group(lastGroupIdx);
-                            if (bus.owner.load() == this)
-                            {
-                                bus.cache.fill({});
-                                bus.masterTick.fetch_add(uint32_t(currentSampleRate));
-                            }
+                            const double duration =
+                                (loop->ppqEnd - loop->ppqStart) * 60 * currentSampleRate / hostTempo;
+                            cycle = std::abs(*ppq - loop->ppqStart) < .001 &&
+                                    std::abs(double(transport.next - *sample) - duration) < 2;
+                        }
+                if (transport.jump(pos->getIsPlaying(), *sample, buffer.getNumSamples()) && !cycle)
+                {
+                    resetAllFilters();
+                    if (published && lastRole == TrackRole::MasterHub)
+                    {
+                        auto& bus = mixBus->group(lastGroupIdx);
+                        if (bus.owner.load() == this)
+                        {
+                            bus.cache.fill({});
+                            bus.masterTick.fetch_add(uint32_t(currentSampleRate));
                         }
                     }
-                    expected = *sample + buffer.getNumSamples();
                 }
-                else
-                    expected = -1;
             }
+        }
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+    {
+        auto* data = buffer.getWritePointer(ch);
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+            data[i] = safety::input(data[i]);
+    }
     const int capacity = dry.getNumSamples();
     if (capacity <= 0 || !buffer.getNumChannels())
         return;
@@ -463,7 +480,8 @@ void HeavyMixMasterProcessor::processChunk(juce::AudioBuffer<float>& buffer, boo
             const float k = std::max(kickB[b].load(std::memory_order_relaxed), fd);
             const float s = std::max(snareB[b].load(std::memory_order_relaxed), fd);
             const float tm = tomsB[b].load(std::memory_order_relaxed);
-            const float oh = std::max({ohB[b].load(), grp.bandsFor(TrackRole::Cymbals)[b].load(), fd * .8f});
+            const float oh = std::max({ohB[b].load(), grp.bandsFor(TrackRole::Cymbals)[b].load(),
+                                       grp.bandsFor(TrackRole::Room)[b].load(), fd * .8f});
             const float bs = bassB[b].load(std::memory_order_relaxed);
             const float r1 = r1B[b].load(std::memory_order_relaxed);
             const float r2 = r2B[b].load(std::memory_order_relaxed);
@@ -732,6 +750,7 @@ void HeavyMixMasterProcessor::processChunk(juce::AudioBuffer<float>& buffer, boo
     if (satelliteBypassed)
     {
         tone.prepare(currentSampleRate);
+        engineUnit.prepare(currentSampleRate);
         bass.reset();
         fizz.reset();
         satelliteBypassed = false;
@@ -792,6 +811,19 @@ void HeavyMixMasterProcessor::processChunk(juce::AudioBuffer<float>& buffer, boo
     const int guitars =
         grp.roleData(TrackRole::RiffGuitar1).count.load() + grp.roleData(TrackRole::RiffGuitar2).count.load();
     tone.process(left, right, numSamples, role, knobs, guitars, analyzer.lows);
+    engine::Params extra{};
+    for (size_t j = 0; j < engine::count; ++j)
+        if (engine::applies(j, role))
+            extra[j] = engineParams[j]->load();
+    int listen = isNonRealtime() || deltaSolo ? 0 : auditionEngine.load();
+    if (listen == 2 && role != TrackRole::Bass)
+        listen = 0;
+    engineUnit.process(left, right, numSamples, role, extra, analyzer.lows, listen);
+    if (listen)
+    {
+        publish(0);
+        return;
+    }
     if (role == TrackRole::Bass)
         bass.process(left, right, numSamples, apvts.getRawParameterValue("subLock")->load(),
                      apvts.getRawParameterValue("grit")->load(),
@@ -921,13 +953,15 @@ void HeavyMixMasterProcessor::processChunk(juce::AudioBuffer<float>& buffer, boo
         targetGr1Db = -(13.f + 5.f * emphasis) * effClear * dominance * std::min(1.0f, kickE * 1.35f * sensScale);
         targetGr2Db = -8.0f * effClear * dominance * std::min(1.0f, tomsE * 1.25f * sensScale);
         targetGr1Db -= knobs[production::pocket] * std::min(1.f, hit * 4) * effClear * 5;
+        const float relief = extra[engine::protect] * engineUnit.series.update(hit, dtMs);
+        targetGr1Db *= 1 - .65f * relief;
         smoothGr(smoothGr1Db, targetGr1Db);
+        if (targetGr1Db > smoothGr1Db && relief > 0)
+            smoothGr1Db += float(-std::expm1(-dtMs * relief / 14)) * (targetGr1Db - smoothGr1Db);
         smoothGr(smoothGr2Db, targetGr2Db);
-
         activeConflictFreqHz.store((smoothGr1Db <= smoothGr2Db) ? smoothFreq1Hz : smoothFreq2Hz,
                                    std::memory_order_relaxed);
         activeBands = 2;
-
         for (size_t ch = 0; ch < static_cast<size_t>(numChannels); ++ch)
         {
             band1Filters[ch].setParameters(smoothFreq1Hz, (1.15f + sep) * qScale, smoothGr1Db);
@@ -1337,7 +1371,7 @@ bool HeavyMixMasterProcessor::restoreParameters(const juce::XmlElement& xml, boo
     }
     if (seen.size() != next.getNumChildren())
     {
-        if (seen.size() != 32 && seen.size() != 39 && seen.size() != 41)
+        if (seen.size() != 32 && seen.size() != 39 && seen.size() != 41 && seen.size() != 52)
             return false;
         int idx = 0;
         for (auto* param : getParameters())

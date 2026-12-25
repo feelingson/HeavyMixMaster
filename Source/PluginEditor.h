@@ -50,6 +50,19 @@ class HeavyMixMasterEditor : public juce::AudioProcessorEditor, private juce::Ti
     ContentView contentView;
     juce::TextButton showTools{"TOOLS"};
     Workbench panel;
+    juce::TextButton engineBtn{"METAL ENGINE"}, hearCut{"Hold: resonance delta"}, hearAdded{"Hold: harmonics"};
+    struct EnginePanel : juce::GroupComponent
+    {
+        void paint(juce::Graphics& g) override
+        {
+            g.fillAll(juce::Colour(0xff171c24));
+            juce::GroupComponent::paint(g);
+        }
+    } engineBox;
+    std::array<juce::Slider, engine::count> fx;
+    std::array<juce::Label, engine::count> fxNames;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, engine::count> fxLinks;
+    void updateEngine();
 
     // Шапка
     juce::ComboBox roleBox;

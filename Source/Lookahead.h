@@ -1,4 +1,5 @@
 #pragma once
+#include "SignalSafety.h"
 #include "PeakDetector.h"
 #include <vector>
 #include <cstdint>
@@ -19,10 +20,14 @@ class Lookahead
     float gain = 1, attack = 0, release = 0;
     PeakDetector detectors[2];
 
+    safety::Ramp boostRamp, limitRamp;
+
   public:
     float reduction = 0;
     void prepare(double sr)
     {
+        boostRamp.prepare(sr);
+        limitRamp.prepare(sr);
         ring.resize(size_t(std::max(16., std::round(sr * .002))));
         queue.resize(ring.size() + 2);
         attack = float(-std::expm1(-8. / double(ring.size() - 12)));
@@ -39,16 +44,21 @@ class Lookahead
         head = tail = pos = 0;
         time = 0;
         gain = 1;
+        boostRamp.reset();
+        limitRamp.reset();
         reduction = 0;
     }
     void process(float* l, float* r, int n, float drive, float ceiling, bool enabled)
     {
-        const float boost = enabled ? std::pow(10.f, drive * .05f) : 1.f;
-        const float limit = std::pow(10.f, ceiling * .05f);
+        const float boostTarget = enabled ? std::pow(10.f, drive * .05f) : 1.f;
+        const float limitTarget = std::pow(10.f, ceiling * .05f);
+        boostRamp.set(boostTarget);
+        limitRamp.set(limitTarget, true);
         const size_t cap = queue.size();
         float minimum = 1;
         for (int i = 0; i < n; ++i, ++time)
         {
+            const float boost = boostRamp.tick(), limit = limitRamp.tick();
             const float a = l[i], b = r ? r[i] : a;
             float peak = detectors[0].push(a);
             if (r)
@@ -59,7 +69,7 @@ class Lookahead
                 tail = (tail + cap - 1) % cap;
             queue[tail] = {time, peak};
             tail = (tail + 1) % cap;
-            const float target = std::min(1.f, .998f * limit / std::max(1e-9f, boost * queue[head].value));
+            const float target = std::min(1.f, .995f * limit / std::max(1e-9f, boost * queue[head].value));
             gain += (target < gain ? attack : release) * (target - gain);
             const auto frame = ring[pos];
             ring[pos] = {a, b};
