@@ -20,8 +20,10 @@ public:
         setColour(juce::Slider::textBoxBackgroundColourId, juce::Colour(0xff1e2127));
         setColour(juce::Slider::textBoxOutlineColourId,    juce::Colour(0xff323640));
 
-        setColour(juce::TextButton::buttonColourId,   juce::Colour(0xff282c34));
+        setColour(juce::TextButton::buttonColourId,   juce::Colour(0xff252932));
+        setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xffe04f33));
         setColour(juce::TextButton::textColourOffId,  juce::Colours::white);
+        setColour(juce::TextButton::textColourOnId,   juce::Colours::white);
     }
 
     void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
@@ -33,18 +35,15 @@ public:
         const float trackY = cy - trackH * 0.5f;
         const float trackW = static_cast<float>(width);
 
-        // Фон трека
         g.setColour(juce::Colour(0xff2b2f38));
         g.fillRoundedRectangle(static_cast<float>(x), trackY, trackW, trackH, 2.5f);
 
-        // Заполненная часть
         const float fillW = std::clamp(sliderPos - static_cast<float>(x), 0.0f, trackW);
         const auto accent = slider.findColour(juce::Slider::thumbColourId);
         g.setColour(accent.withAlpha(0.85f));
         g.fillRoundedRectangle(static_cast<float>(x), trackY, fillW, trackH, 2.5f);
 
-        // Ползунок (капсула)
-        const float thumbR = 6.5f;
+        const float thumbR = 6.0f;
         const float tx = std::clamp(sliderPos, static_cast<float>(x) + thumbR, static_cast<float>(x + width) - thumbR);
         g.setColour(juce::Colour(0xff121418));
         g.fillEllipse(tx - thumbR - 1.0f, cy - thumbR - 1.0f, (thumbR + 1.0f) * 2.0f, (thumbR + 1.0f) * 2.0f);
@@ -64,21 +63,20 @@ public:
         g.fillRoundedRectangle(bounds, 5.0f);
 
         g.setColour(isOn ? accent : juce::Colour(0xff3b404c));
-        g.drawRoundedRectangle(bounds, 5.0f, 1.2f);
+        g.drawRoundedRectangle(bounds, 5.0f, 1.15f);
 
-        // Индикатор-точка слева
-        const float dotR = 3.5f;
-        const float dotX = bounds.getX() + 10.0f;
+        const float dotR = 3.2f;
+        const float dotX = bounds.getX() + 8.5f;
         const float dotY = bounds.getCentreY();
         g.setColour(isOn ? accent : juce::Colour(0xff555b68));
         g.fillEllipse(dotX - dotR, dotY - dotR, dotR * 2.0f, dotR * 2.0f);
 
         g.setColour(isOn ? juce::Colours::white : juce::Colour(0xffb5bcc7));
-        g.setFont(juce::FontOptions(12.0f, isOn ? juce::Font::bold : juce::Font::plain));
+        g.setFont(juce::FontOptions(11.0f, isOn ? juce::Font::bold : juce::Font::plain));
         g.drawText(button.getButtonText(),
-                   static_cast<int>(bounds.getX() + 19.0f),
+                   static_cast<int>(bounds.getX() + 16.0f),
                    static_cast<int>(bounds.getY()),
-                   static_cast<int>(bounds.getWidth() - 22.0f),
+                   static_cast<int>(bounds.getWidth() - 18.0f),
                    static_cast<int>(bounds.getHeight()),
                    juce::Justification::centredLeft, true);
     }

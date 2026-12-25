@@ -10,7 +10,7 @@ public:
     void prepare(double newSampleRate)
     {
         sampleRate = std::max(8000.0, newSampleRate);
-        blockSize  = std::max(1, static_cast<int>(std::round(sampleRate * 0.1))); // 100 мс блок
+        blockSize  = std::max(1, static_cast<int>(std::round(sampleRate * 0.1)));
         computeKWeightingCoeffs();
         reset();
     }
@@ -59,7 +59,6 @@ public:
             const double kL = processKWeight(0, static_cast<double>(inL));
             const double kR = (right != nullptr) ? processKWeight(1, static_cast<double>(inR)) : kL;
 
-            // Сумма квадратов по BS.1770-4 (стерео: G_L = 1.0, G_R = 1.0)
             currentSumSq += (kL * kL + kR * kR);
 
             if (++sampleCounter >= blockSize)
@@ -73,14 +72,12 @@ public:
                 if (ringCount < kShortTermBlocks)
                     ++ringCount;
 
-                // Short-Term LUFS (окно 3.0 сек)
                 double stSum = 0.0;
                 for (size_t k = 0; k < ringCount; ++k)
                     stSum += ringBlocks[k];
                 const double stMean = stSum / static_cast<double>(ringCount);
                 shortTermLufs = powerToLufs(stMean);
 
-                // Integrated LUFS с абсолютным гейтом -70 LUFS (чтобы паузы не занижали результат)
                 const float blockLufs = powerToLufs(blockPower);
                 if (blockLufs > -70.0f)
                 {
@@ -101,7 +98,7 @@ public:
     float getTruePeakDb()     const noexcept { return truePeakDb; }
 
 private:
-    static constexpr size_t kShortTermBlocks = 30; // 30 * 100 мс = 3.0 сек
+    static constexpr size_t kShortTermBlocks = 30;
 
     static float powerToLufs(double meanPower) noexcept
     {
@@ -112,7 +109,6 @@ private:
 
     void computeKWeightingCoeffs()
     {
-        // Stage 1: High-Shelf (+4.0 dB @ 1681.97 Hz, Q = 0.707175) по ITU-R BS.1770-4
         {
             const double db  = 3.999843853973347;
             const double f0  = 1681.974450955533;
@@ -128,8 +124,6 @@ private:
             hsA1 = 2.0 * (K * K - 1.0) / a0;
             hsA2 = (1.0 - K / Q + K * K) / a0;
         }
-
-        // Stage 2: RLB High-Pass (38.135 Hz, Q = 0.500327)
         {
             const double f0 = 38.13547087602444;
             const double Q  = 0.5003270373238773;

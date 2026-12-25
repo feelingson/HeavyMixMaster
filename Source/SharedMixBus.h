@@ -7,6 +7,7 @@
 enum class TrackRole : int
 {
     MasterHub = 0,
+    FullDrums,
     Kick,
     Snare,
     Toms,
@@ -39,6 +40,19 @@ inline bool isGuitarRole(TrackRole role) noexcept
         || role == TrackRole::SoloGuitar;
 }
 
+inline bool isRiffRole(TrackRole role) noexcept
+{
+    return role == TrackRole::RiffGuitar1 || role == TrackRole::RiffGuitar2;
+}
+
+inline bool isDrumPunchRole(TrackRole role) noexcept
+{
+    return role == TrackRole::FullDrums
+        || role == TrackRole::Kick
+        || role == TrackRole::Snare
+        || role == TrackRole::Toms;
+}
+
 struct RoleCleanupSpec
 {
     float hpfHz;
@@ -49,6 +63,7 @@ inline RoleCleanupSpec getCleanupSpecForRole(TrackRole role) noexcept
 {
     switch (role)
     {
+        case TrackRole::FullDrums:   return {  28.0f, 16500.0f };
         case TrackRole::Kick:        return {  30.0f, 12000.0f };
         case TrackRole::Snare:       return {  90.0f, 14000.0f };
         case TrackRole::Toms:        return {  65.0f, 10000.0f };
@@ -68,6 +83,7 @@ struct GenrePreset
 {
     float conflictClear;
     float sensitivityDb;
+    float palmMuteTight;
     float drumsFocus;
     float bassFocus;
     float riff1Focus;
@@ -84,10 +100,32 @@ struct GenrePreset
 
 // Индексы: 0 = Modern Metal, 1 = Djent, 2 = Classic Rock, 3 = Industrial
 static constexpr std::array<GenrePreset, 4> kGenrePresets = {{
-    { 0.65f,  0.0f, 0.70f, 0.55f, 0.60f, 0.60f, 0.78f, 0.72f, 0.45f, 0.40f, 115.0f, 3.0f, 45.0f, 1.15f }, // Modern Metal
-    { 0.80f,  2.0f, 0.76f, 0.65f, 0.65f, 0.65f, 0.80f, 0.65f, 0.40f, 0.50f, 125.0f, 1.5f, 30.0f, 1.45f }, // Djent
-    { 0.35f, -2.0f, 0.52f, 0.50f, 0.62f, 0.58f, 0.75f, 0.70f, 0.45f, 0.20f,  90.0f, 8.0f, 85.0f, 0.75f }, // Classic Rock
-    { 0.75f,  1.5f, 0.82f, 0.70f, 0.55f, 0.55f, 0.70f, 0.68f, 0.68f, 0.60f, 120.0f, 2.0f, 40.0f, 1.30f }  // Industrial
+    { 0.65f,  0.0f, 0.55f, 0.72f, 0.55f, 0.60f, 0.60f, 0.78f, 0.72f, 0.45f, 0.40f, 115.0f, 2.5f, 45.0f, 1.15f }, // Modern Metal
+    { 0.80f,  2.0f, 0.80f, 0.78f, 0.65f, 0.62f, 0.62f, 0.80f, 0.65f, 0.40f, 0.50f, 125.0f, 1.2f, 30.0f, 1.45f }, // Djent
+    { 0.40f, -1.5f, 0.15f, 0.55f, 0.50f, 0.62f, 0.58f, 0.75f, 0.70f, 0.45f, 0.25f,  90.0f, 6.0f, 80.0f, 0.75f }, // Classic Rock
+    { 0.75f,  1.5f, 0.50f, 0.82f, 0.70f, 0.55f, 0.55f, 0.70f, 0.68f, 0.68f, 0.60f, 120.0f, 1.8f, 38.0f, 1.30f }  // Industrial
+}};
+
+// Референсные коридоры Tonal Balance (отклонение в дБ от среднего по 16 полосам: 45 Гц .. 8 кГц)
+struct TonalTarget
+{
+    std::array<float, kNumBands> minDb;
+    std::array<float, kNumBands> maxDb;
+};
+
+static constexpr std::array<TonalTarget, 4> kGenreTonalTargets = {{
+    // 0: Modern Metal
+    {{ -5.5f, -1.5f,  0.0f, -0.5f, -2.5f, -4.0f, -4.0f, -3.5f, -3.0f, -2.5f, -2.0f, -1.5f, -1.0f, -1.5f, -3.5f, -6.0f },
+     {  1.0f,  4.5f,  5.5f,  4.5f,  2.5f,  1.0f,  1.0f,  1.5f,  2.0f,  2.5f,  3.0f,  3.5f,  4.0f,  3.5f,  2.0f,  0.5f }},
+    // 1: Djent (более сухой низ-середина, яркая атака 1.4–4 кГц)
+    {{ -4.5f, -1.0f,  0.5f,  0.0f, -3.5f, -5.0f, -5.0f, -4.0f, -3.0f, -2.0f, -1.0f, -0.5f,  0.0f, -0.5f, -3.0f, -5.5f },
+     {  1.5f,  4.5f,  5.5f,  4.5f,  1.5f,  0.0f,  0.0f,  1.0f,  2.0f,  3.0f,  4.0f,  4.5f,  5.0f,  4.5f,  2.5f,  1.0f }},
+    // 2: Classic Rock (теплая середина, мягкий верх и аккуратный саб)
+    {{ -8.0f, -3.5f, -1.0f,  0.0f, -0.5f, -1.0f, -1.5f, -1.5f, -1.5f, -1.5f, -1.5f, -2.0f, -2.5f, -3.5f, -5.5f, -8.0f },
+     { -1.0f,  2.5f,  4.5f,  5.0f,  4.5f,  4.0f,  3.5f,  3.5f,  3.5f,  3.5f,  3.5f,  3.0f,  2.5f,  1.5f,  0.0f, -1.5f }},
+    // 3: Industrial (плотный саб-низ + провал 350–700 + яркий верх)
+    {{ -1.0f,  1.0f,  1.0f, -0.5f, -3.0f, -4.5f, -5.0f, -4.5f, -4.0f, -3.0f, -2.0f, -1.0f, -0.5f,  0.0f, -1.0f, -3.0f },
+     {  5.5f,  6.5f,  6.0f,  4.5f,  2.0f,  0.5f,  0.0f,  0.5f,  1.0f,  2.0f,  3.0f,  4.0f,  4.5f,  5.0f,  4.0f,  2.5f }}
 }};
 
 struct RoleChannelData
@@ -128,10 +166,10 @@ struct MixGroupBus
     std::atomic<uint32_t> masterTick { 0 };
     std::array<std::atomic<float>, kNumBands> conflictMap {};
 
-    // Глобальные настройки баланса из Master Hub
     std::atomic<float> conflictClear { 0.65f };
     std::atomic<float> sensitivityDb { 0.0f };
-    std::atomic<float> drumsFocus    { 0.70f };
+    std::atomic<float> palmMuteTight { 0.55f };
+    std::atomic<float> drumsFocus    { 0.72f };
     std::atomic<float> bassFocus     { 0.55f };
     std::atomic<float> riff1Focus    { 0.60f };
     std::atomic<float> riff2Focus    { 0.60f };
@@ -139,12 +177,10 @@ struct MixGroupBus
     std::atomic<float> vocalsFocus   { 0.72f };
     std::atomic<float> synthFocus    { 0.45f };
 
-    // Параметры огибающей и фильтров от активного пресета
-    std::atomic<float> attackMs      { 3.0f };
+    std::atomic<float> attackMs      { 2.5f };
     std::atomic<float> releaseMs     { 45.0f };
     std::atomic<float> qScale        { 1.15f };
 
-    // Глобальные переключатели режимов
     std::atomic<bool>  msDucking     { true };
     std::atomic<bool>  autoCleanup   { true };
     std::atomic<bool>  autoRmsNorm   { true };
@@ -165,6 +201,7 @@ struct MixGroupBus
     {
         switch (role)
         {
+            case TrackRole::FullDrums:
             case TrackRole::Kick:
             case TrackRole::Snare:
             case TrackRole::Toms:
@@ -184,7 +221,8 @@ struct MixGroupBus
 struct SharedMixBus
 {
     std::array<MixGroupBus, kNumGroups> groups {};
-    std::atomic<int> uiLanguage { 0 }; // 0 = EN, 1 = RU (синхронизируется между всеми окнами)
+    std::atomic<int> uiLanguage { 0 }; // 0 = EN, 1 = RU
+    std::atomic<int> uiZoomIdx  { 1 }; // 0 = 85%, 1 = 100%, 2 = 120%
 
     MixGroupBus& group(int idx) noexcept
     {

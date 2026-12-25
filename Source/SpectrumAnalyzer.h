@@ -14,7 +14,7 @@ static constexpr std::array<float, kNumBands> kBandCentersHz = {
     2800.0f, 4000.0f, 5600.0f, 8000.0f
 };
 
-// 1024-точечный FFT с 50% перекрытием (hop = 512) + опциональная Auto-RMS нормализация
+// 1024-точечный FFT с 50% перекрытием (hop = 512), Parseval RMS и dB-шкалой
 class SpectrumAnalyzer
 {
 public:
@@ -40,7 +40,8 @@ public:
         ringBuffer.fill(0.0f);
         fftData.fill(0.0f);
         bandEnergies.fill(0.0f);
-        slowRms = 0.2f;
+        bandDbSmooth.fill(-70.0f);
+        slowRms = 0.16f;
         writePos = 0;
         hopCounter = 0;
     }
@@ -64,30 +65,30 @@ public:
         }
 
         const float frameRms = std::sqrt(sumSq / static_cast<float>(kFftSize));
-        // Обновляем опорный RMS только когда на дорожке есть сигнал (выше -48 dBFS)
-        if (frameRms > 0.004f)
-            slowRms += 0.05f * (frameRms - slowRms);
+        if (frameRms > 0.003f)
+            slowRms += 0.06f * (frameRms - slowRms);
 
         std::fill(fftData.begin() + kFftSize, fftData.end(), 0.0f);
 
         window.multiplyWithWindowingTable(fftData.data(), kFftSize);
         fft.performFrequencyOnlyForwardTransform(fftData.data());
 
-        // Если включен Auto-RMS, мягко подтягиваем тихие/громкие стэмы к целевому уровню -14 dBFS (~0.20)
         float normScale = 1.0f;
-        if (autoRmsNorm && slowRms > 0.005f)
-            normScale = std::clamp(0.20f / slowRms, 0.35f, 3.5f);
+        if (autoRmsNorm && slowRms > 0.004f)
+            normScale = std::clamp(0.16f / slowRms, 0.35f, 4.0f);
 
         computeBands(normScale);
         return true;
     }
 
-    const std::array<float, kNumBands>& getBands() const noexcept { return bandEnergies; }
+    const std::array<float, kNumBands>& getBands()  const noexcept { return bandEnergies; }
+    const std::array<float, kNumBands>& getBandDb() const noexcept { return bandDbSmooth; }
 
 private:
     void computeBands(float normScale) noexcept
     {
         const float binHz = static_cast<float>(sampleRate) / static_cast<float>(kFftSize);
+        constexpr float kParsevalDenom = static_cast<float>(kFftSize) * static_cast<float>(kFftSize) * 0.375f;
 
         for (size_t b = 0; b < static_cast<size_t>(kNumBands); ++b)
         {
@@ -98,12 +99,23 @@ private:
             const int startBin = std::clamp(static_cast<int>(lowHz / binHz),  1, kFftSize / 2 - 1);
             const int endBin   = std::clamp(static_cast<int>(highHz / binHz), startBin, kFftSize / 2 - 1);
 
-            float maxMag = 0.0f;
+            float powerSum = 0.0f;
             for (int bin = startBin; bin <= endBin; ++bin)
-                maxMag = std::max(maxMag, fftData[static_cast<size_t>(bin)]);
+            {
+                const float mag = fftData[static_cast<size_t>(bin)] * normScale;
+                powerSum += mag * mag;
+            }
 
-            const float norm  = std::clamp((maxMag * normScale) / (kFftSize * 0.15f), 0.0f, 1.5f);
-            const float coeff = (norm > bandEnergies[b]) ? 0.65f : 0.25f;
+            const float bandRms = std::sqrt((2.0f * powerSum) / kParsevalDenom);
+            const float bandDb  = std::clamp(20.0f * std::log10(std::max(1.0e-6f, bandRms)), -72.0f, 6.0f);
+
+            // Более плавное сглаживание для Tonal Balance dB-кривой
+            const float dbCoeff = (bandDb > bandDbSmooth[b]) ? 0.28f : 0.14f;
+            bandDbSmooth[b] += dbCoeff * (bandDb - bandDbSmooth[b]);
+
+            // Быстрое отображение -48 dB .. -14 dB -> 0.0 .. 1.0 для детектора конфликтов
+            const float norm  = std::clamp((bandDb + 48.0f) / 34.0f, 0.0f, 1.25f);
+            const float coeff = (norm > bandEnergies[b]) ? 0.72f : 0.28f;
             bandEnergies[b] += coeff * (norm - bandEnergies[b]);
         }
     }
@@ -115,7 +127,8 @@ private:
     std::array<float, kFftSize>     ringBuffer {};
     std::array<float, kFftSize * 2> fftData {};
     std::array<float, kNumBands>    bandEnergies {};
-    float slowRms  = 0.2f;
+    std::array<float, kNumBands>    bandDbSmooth {};
+    float slowRms  = 0.16f;
     int writePos   = 0;
     int hopCounter = 0;
 };

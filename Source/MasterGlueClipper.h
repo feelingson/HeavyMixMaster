@@ -2,16 +2,21 @@
 #include <cmath>
 #include <algorithm>
 
-// Склеечный VCA-компрессор + бесшовный мягкий клиппер для шины Master Hub
+// Склеечный VCA-компрессор с автокомпенсацией + мягкий клиппер (поддерживает 1x / 2x / 4x Oversampling)
 class MasterGlueClipper
 {
 public:
     void prepare(double newSampleRate)
     {
-        sampleRate = std::max(8000.0, newSampleRate);
-        attCoeff = 1.0f - std::exp(-1.0f / (0.010f * static_cast<float>(sampleRate))); // 10 мс
-        relCoeff = 1.0f - std::exp(-1.0f / (0.080f * static_cast<float>(sampleRate))); // 80 мс
+        setSampleRate(newSampleRate);
         reset();
+    }
+
+    void setSampleRate(double newSampleRate) noexcept
+    {
+        sampleRate = std::max(8000.0, newSampleRate);
+        attCoeff = 1.0f - std::exp(-1.0f / (0.012f * static_cast<float>(sampleRate))); // 12 мс
+        relCoeff = 1.0f - std::exp(-1.0f / (0.085f * static_cast<float>(sampleRate))); // 85 мс
     }
 
     void reset()
@@ -28,9 +33,9 @@ public:
             return;
         }
 
-        const float threshDb   = -6.0f - 12.0f * punchAmount;
-        const float ratio      = 2.5f;
-        const float driveGain  = std::pow(10.0f, (punchAmount * 4.5f) / 20.0f);
+        const float threshDb   = -8.0f - 12.0f * punchAmount;
+        const float ratio      = 2.8f;
+        const float driveGain  = std::pow(10.0f, (punchAmount * 6.0f) / 20.0f);
         const float ceilingLin = std::pow(10.0f, std::clamp(ceilingDb, -6.0f, -0.05f) / 20.0f);
         const float wetMix     = std::clamp(punchAmount * 10.0f, 0.0f, 1.0f);
 
@@ -42,7 +47,7 @@ public:
             const float ax = std::abs(x);
             if (ax <= kneeStart)
                 return x;
-            const float excess = (ax - kneeStart) / kneeSpan;
+            const float excess  = (ax - kneeStart) / kneeSpan;
             const float clipped = kneeStart + kneeSpan * std::tanh(excess);
             return std::copysign(std::min(ceilingLin, clipped), x);
         };
@@ -64,7 +69,8 @@ public:
                 grDb = (threshDb - envDb) * (1.0f - 1.0f / ratio);
 
             maxGrDb = std::min(maxGrDb, grDb);
-            const float compGain = std::pow(10.0f, grDb / 20.0f) * driveGain;
+
+            const float compGain = std::pow(10.0f, (grDb * 0.65f) / 20.0f) * driveGain;
 
             const float wetL = softClip(inL * compGain);
             left[i] = inL + wetMix * (wetL - inL);

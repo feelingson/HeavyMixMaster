@@ -3,15 +3,20 @@
 #include <algorithm>
 #include <array>
 
-// Brickwall True-Peak Limiter (с 4-точечной кубической оценкой межсэмпловых пиков Catmull-Rom)
+// Brickwall True-Peak Limiter (4-точечная кубическая интерполяция Catmull-Rom, поддержка 1x/2x/4x OS)
 class TruePeakLimiter
 {
 public:
     void prepare(double newSampleRate)
     {
-        sampleRate = std::max(8000.0, newSampleRate);
-        relFastCoeff = 1.0f - std::exp(-1.0f / (0.045f * static_cast<float>(sampleRate))); // 45 мс
+        setSampleRate(newSampleRate);
         reset();
+    }
+
+    void setSampleRate(double newSampleRate) noexcept
+    {
+        sampleRate   = std::max(8000.0, newSampleRate);
+        relFastCoeff = 1.0f - std::exp(-1.0f / (0.045f * static_cast<float>(sampleRate)));
     }
 
     void reset()
@@ -22,7 +27,6 @@ public:
         histR.fill(0.0f);
     }
 
-    // driveDb: 0..12 dB (входной разгон лимитера), ceilingDb: -3.0..-0.1 dBTP
     void processStereo(float* left, float* right, int numSamples, float driveDb, float ceilingDb, bool enabled) noexcept
     {
         if (!enabled)
@@ -38,7 +42,6 @@ public:
         {
             h[0] = h[1]; h[1] = h[2]; h[2] = h[3]; h[3] = x;
             float peak = std::abs(h[2]);
-            // Оценка в точках t = 0.25, 0.5, 0.75 между h[1] и h[2]
             const float a = -0.5f * h[0] + 1.5f * h[1] - 1.5f * h[2] + 0.5f * h[3];
             const float b =         h[0] - 2.5f * h[1] + 2.0f * h[2] - 0.5f * h[3];
             const float c = -0.5f * h[0]               + 0.5f * h[2];
@@ -65,7 +68,6 @@ public:
 
             const float desiredGain = (tp > ceilingLin) ? (ceilingLin / tp) : 1.0f;
 
-            // Мгновенная атака для brickwall-защиты, плавный релиз
             if (desiredGain < gain)
                 gain = desiredGain;
             else
@@ -80,6 +82,18 @@ public:
 
         const float blockGrDb = 20.0f * std::log10(std::max(1.0e-4f, minGain));
         lastGrDb += 0.35f * (blockGrDb - lastGrDb);
+    }
+
+    // Финальная страховка после downsample (ловит микровыбросы полифазного фильтра <= 0.15 дБ)
+    static void clampSafetyCeiling(float* left, float* right, int numSamples, float ceilingDb) noexcept
+    {
+        const float lim = std::pow(10.0f, std::clamp(ceilingDb, -6.0f, -0.05f) / 20.0f);
+        for (int i = 0; i < numSamples; ++i)
+        {
+            left[i] = std::clamp(left[i], -lim, lim);
+            if (right != nullptr)
+                right[i] = std::clamp(right[i], -lim, lim);
+        }
     }
 
     float getLastLimiterGrDb() const noexcept { return lastGrDb; }

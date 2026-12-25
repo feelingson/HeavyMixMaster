@@ -3,7 +3,6 @@
 #include <algorithm>
 
 // Low-End Mono Maker: 24 dB/oct HPF только на Side-канале (L-R)
-// Схлопывает саб-низ ниже cutoffHz в идеальное моно без искажения Mid-канала
 class MonoMaker
 {
 public:
@@ -54,12 +53,10 @@ public:
             const float m = 0.5f * (left[i] + right[i]);
             float s       = 0.5f * (left[i] - right[i]);
 
-            // Каскад 1 (12 dB/oct)
             const float y1 = b0 * s + s1z1;
             s1z1 = b1 * s - a1 * y1 + s1z2;
             s1z2 = b2 * s - a2 * y1;
 
-            // Каскад 2 (итого 24 dB/oct)
             const float y2 = b0 * y1 + s2z1;
             s2z1 = b1 * y1 - a1 * y2 + s2z2;
             s2z2 = b2 * y1 - a2 * y2;
