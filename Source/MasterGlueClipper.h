@@ -1,0 +1,90 @@
+#pragma once
+#include <cmath>
+#include <algorithm>
+
+// Склеечный VCA-компрессор + бесшовный мягкий клиппер для шины Master Hub
+class MasterGlueClipper
+{
+public:
+    void prepare(double newSampleRate)
+    {
+        sampleRate = std::max(8000.0, newSampleRate);
+        attCoeff = 1.0f - std::exp(-1.0f / (0.010f * static_cast<float>(sampleRate))); // 10 мс
+        relCoeff = 1.0f - std::exp(-1.0f / (0.080f * static_cast<float>(sampleRate))); // 80 мс
+        reset();
+    }
+
+    void reset()
+    {
+        env = 0.0f;
+        lastGrDb = 0.0f;
+    }
+
+    void processStereo(float* left, float* right, int numSamples, float punchAmount, float ceilingDb) noexcept
+    {
+        if (punchAmount <= 0.001f)
+        {
+            lastGrDb *= 0.8f;
+            return;
+        }
+
+        const float threshDb   = -6.0f - 12.0f * punchAmount;
+        const float ratio      = 2.5f;
+        const float driveGain  = std::pow(10.0f, (punchAmount * 4.5f) / 20.0f);
+        const float ceilingLin = std::pow(10.0f, std::clamp(ceilingDb, -6.0f, -0.05f) / 20.0f);
+        const float wetMix     = std::clamp(punchAmount * 10.0f, 0.0f, 1.0f);
+
+        const float kneeStart = ceilingLin * 0.72f;
+        const float kneeSpan  = ceilingLin - kneeStart;
+
+        auto softClip = [ceilingLin, kneeStart, kneeSpan](float x) noexcept -> float
+        {
+            const float ax = std::abs(x);
+            if (ax <= kneeStart)
+                return x;
+            const float excess = (ax - kneeStart) / kneeSpan;
+            const float clipped = kneeStart + kneeSpan * std::tanh(excess);
+            return std::copysign(std::min(ceilingLin, clipped), x);
+        };
+
+        float maxGrDb = 0.0f;
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float inL = left[i];
+            const float inR = (right != nullptr) ? right[i] : inL;
+            const float det = std::max(std::abs(inL), std::abs(inR));
+
+            const float c = (det > env) ? attCoeff : relCoeff;
+            env += c * (det - env);
+
+            const float envDb = 20.0f * std::log10(std::max(1.0e-5f, env));
+            float grDb = 0.0f;
+            if (envDb > threshDb)
+                grDb = (threshDb - envDb) * (1.0f - 1.0f / ratio);
+
+            maxGrDb = std::min(maxGrDb, grDb);
+            const float compGain = std::pow(10.0f, grDb / 20.0f) * driveGain;
+
+            const float wetL = softClip(inL * compGain);
+            left[i] = inL + wetMix * (wetL - inL);
+
+            if (right != nullptr)
+            {
+                const float wetR = softClip(inR * compGain);
+                right[i] = inR + wetMix * (wetR - inR);
+            }
+        }
+
+        lastGrDb += 0.3f * (maxGrDb - lastGrDb);
+    }
+
+    float getLastGlueGrDb() const noexcept { return lastGrDb; }
+
+private:
+    double sampleRate = 44100.0;
+    float attCoeff = 0.01f;
+    float relCoeff = 0.001f;
+    float env      = 0.0f;
+    float lastGrDb = 0.0f;
+};
