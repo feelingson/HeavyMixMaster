@@ -6,17 +6,17 @@
 // Измеритель фазовой корреляции (-1 .. +1) отдельно для всего микса и зоны низа (< 150 Гц)
 class PhaseCorrelationMeter
 {
-public:
+  public:
     void prepare(double newSampleRate)
     {
         sampleRate = std::max(8000.0, newSampleRate);
-        envCoeff   = 1.0f - std::exp(-1.0f / (0.220f * static_cast<float>(sampleRate))); // 220 мс
+        envCoeff = 1.0f - std::exp(-1.0f / (0.220f * static_cast<float>(sampleRate))); // 220 мс
 
         // 2nd-order Butterworth LPF @ 150 Hz для анализа фазы низа
-        const float w0    = 2.0f * 3.14159265359f * 150.0f / static_cast<float>(sampleRate);
+        const float w0 = 2.0f * 3.14159265359f * 150.0f / static_cast<float>(sampleRate);
         const float cosW0 = std::cos(w0);
         const float alpha = std::sin(w0) / (2.0f * 0.70710678f);
-        const float a0    = 1.0f + alpha;
+        const float a0 = 1.0f + alpha;
 
         b0 = ((1.0f - cosW0) * 0.5f) / a0;
         b1 = (1.0f - cosW0) / a0;
@@ -32,9 +32,9 @@ public:
         z1.fill(0.0f);
         z2.fill(0.0f);
         fullLR = fullLL = fullRR = 0.0f;
-        lowLR  = lowLL  = lowRR  = 0.0f;
+        lowLR = lowLL = lowRR = 0.0f;
         corrFull = 1.0f;
-        corrLow  = 1.0f;
+        corrLow = 1.0f;
     }
 
     void processStereo(const float* left, const float* right, int numSamples) noexcept
@@ -42,7 +42,7 @@ public:
         if (right == nullptr)
         {
             corrFull = 1.0f;
-            corrLow  = 1.0f;
+            corrLow = 1.0f;
             return;
         }
 
@@ -72,21 +72,21 @@ public:
         corrFull = (denomFull > 1.0e-6f) ? std::clamp(fullLR / denomFull, -1.0f, 1.0f) : 0.0f;
 
         const float denomLow = std::sqrt(std::max(0.0f, lowLL * lowRR));
-        corrLow  = (denomLow > 1.0e-6f) ? std::clamp(lowLR / denomLow, -1.0f, 1.0f) : 0.0f;
+        corrLow = (denomLow > 1.0e-6f) ? std::clamp(lowLR / denomLow, -1.0f, 1.0f) : 0.0f;
     }
 
     float getFullCorrelation() const noexcept { return corrFull; }
-    float getLowCorrelation()  const noexcept { return corrLow; }
+    float getLowCorrelation() const noexcept { return corrLow; }
 
-private:
+  private:
     double sampleRate = 44100.0;
     float envCoeff = 0.0001f;
 
     float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
-    std::array<float, 2> z1 {}, z2 {};
+    std::array<float, 2> z1{}, z2{};
 
     float fullLR = 0.0f, fullLL = 0.0f, fullRR = 0.0f;
-    float lowLR  = 0.0f, lowLL  = 0.0f, lowRR  = 0.0f;
+    float lowLR = 0.0f, lowLL = 0.0f, lowRR = 0.0f;
     float corrFull = 1.0f;
-    float corrLow  = 1.0f;
+    float corrLow = 1.0f;
 };

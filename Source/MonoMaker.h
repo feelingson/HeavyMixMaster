@@ -5,7 +5,7 @@
 // Low-End Mono Maker: 24 dB/oct HPF только на Side-канале (L-R)
 class MonoMaker
 {
-public:
+  public:
     void prepare(double newSampleRate)
     {
         sampleRate = std::max(8000.0, newSampleRate);
@@ -27,14 +27,17 @@ public:
         lastCutoffHz = cutoffHz;
         active = (cutoffHz > 22.0f);
         if (!active)
+        {
+            reset();
             return;
+        }
 
         constexpr float kButterworthQ = 0.70710678f;
-        const float f     = std::clamp(cutoffHz, 25.0f, 300.0f);
-        const float w0    = 2.0f * 3.14159265359f * f / static_cast<float>(sampleRate);
+        const float f = std::clamp(cutoffHz, 25.0f, 300.0f);
+        const float w0 = 2.0f * 3.14159265359f * f / static_cast<float>(sampleRate);
         const float cosW0 = std::cos(w0);
         const float alpha = std::sin(w0) / (2.0f * kButterworthQ);
-        const float a0    = 1.0f + alpha;
+        const float a0 = 1.0f + alpha;
 
         b0 = ((1.0f + cosW0) * 0.5f) / a0;
         b1 = (-(1.0f + cosW0)) / a0;
@@ -51,7 +54,7 @@ public:
         for (int i = 0; i < numSamples; ++i)
         {
             const float m = 0.5f * (left[i] + right[i]);
-            float s       = 0.5f * (left[i] - right[i]);
+            float s = 0.5f * (left[i] - right[i]);
 
             const float y1 = b0 * s + s1z1;
             s1z1 = b1 * s - a1 * y1 + s1z2;
@@ -61,12 +64,12 @@ public:
             s2z1 = b1 * y1 - a1 * y2 + s2z2;
             s2z2 = b2 * y1 - a2 * y2;
 
-            left[i]  = m + y2;
+            left[i] = m + y2;
             right[i] = m - y2;
         }
     }
 
-private:
+  private:
     double sampleRate = 44100.0;
     float lastCutoffHz = -1.0f;
     bool active = false;

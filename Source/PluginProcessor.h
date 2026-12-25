@@ -1,7 +1,12 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
-#include "SharedMixBus.h"
+#include "Calibration.h"
+#include "Scenes.h"
+#include "Diagnostics.h"
+#include "Production.h"
+#include "Lookahead.h"
+#include "BypassDelay.h"
 #include "DynamicPeakFilter.h"
 #include "PalmMuteTightener.h"
 #include "TransientShaper.h"
@@ -17,7 +22,7 @@
 
 class HeavyMixMasterProcessor : public juce::AudioProcessor
 {
-public:
+  public:
     HeavyMixMasterProcessor();
     ~HeavyMixMasterProcessor() override;
 
@@ -32,7 +37,7 @@ public:
     const juce::String getName() const override { return "HeavyMixMaster"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.0; }
+    double getTailLengthSeconds() const override { return .15; }
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -46,64 +51,124 @@ public:
     void requestLufsReset() noexcept { lufsResetRequested.store(true, std::memory_order_relaxed); }
 
     // Пользовательские пресеты (XML): сохраняют баланс и мастер-настройки, не ломая роль и группу
-    bool saveUserPreset(const juce::File& targetFile) const;
+    bool saveUserPreset(const juce::File& targetFile);
     bool loadUserPreset(const juce::File& sourceFile);
 
+    std::atomic<bool> duplicate{false};
+    Calibration calibration;
+    diagnostic::Display metrics, refMetrics;
+    std::atomic<bool> refMeasured{false};
+    std::atomic<uint32_t> stateVersion{0};
+    static constexpr std::array<const char*, 9> calIds{"sensitivityDb", "conflictClear", "drumsFocus",
+                                                       "bassFocus",     "riff1Focus",    "riff2Focus",
+                                                       "soloFocus",     "vocalsFocus",   "synthFocus"};
+    std::array<float, 9> before{}, after{};
+    std::array<bool, 9> locked{};
+    uint32_t calVersion = 0;
+    bool comparing = false, committed = false, previewReady = false;
+    // Called only by the editor / host-state path, never by processBlock.
+    int groupScene(size_t index, bool store);
+    int storedCount(size_t index) const;
+    void requestCalibration();
+    bool proposalValid();
+    void applyProposal(bool useNew, bool commit);
+    void cancelProposal();
+    std::atomic<float> palmCenter{155}, fizzCut{0};
+    std::atomic<int> trigger{0};
+    std::atomic<bool> slotFull{false};
+    std::array<std::atomic<float>, kNumBands> reference{};
+    std::atomic<bool> hasReference{false};
+    void setReference(const std::array<float, kNumBands>&);
+    void writeReference(juce::XmlElement&) const;
     juce::AudioProcessorValueTreeState apvts;
     juce::SharedResourcePointer<SharedMixBus> mixBus;
 
-    std::atomic<float> currentGainReductionDb { 0.0f };
-    std::atomic<float> currentPalmMuteGrDb    { 0.0f };
-    std::atomic<float> currentDrumDeltaDb     { 0.0f };
-    std::atomic<float> currentInputLevel      { 0.0f };
-    std::atomic<float> activeConflictFreqHz   { 0.0f };
-    std::atomic<float> currentAutoLevelDb     { 0.0f };
+    std::atomic<float> currentGainReductionDb{0.0f};
+    std::atomic<float> currentPalmMuteGrDb{0.0f};
+    std::atomic<float> currentDrumDeltaDb{0.0f};
+    std::atomic<float> currentInputLevel{0.0f};
+    std::atomic<float> activeConflictFreqHz{0.0f};
+    std::atomic<float> currentAutoLevelDb{0.0f};
 
-    std::atomic<float> masterGlueGrDb         { 0.0f };
-    std::atomic<float> masterLimiterGrDb      { 0.0f };
-    std::atomic<float> masterShortTermLufs    { -70.0f };
-    std::atomic<float> masterIntegratedLufs   { -70.0f };
-    std::atomic<float> masterTruePeakDb       { -70.0f };
-    std::atomic<float> masterPhaseFull        { 1.0f };
-    std::atomic<float> masterPhaseLow         { 1.0f };
-    std::atomic<float> masterMatchedGainDb    { 0.0f };
+    std::atomic<float> masterGlueGrDb{0.0f};
+    std::atomic<float> masterLimiterGrDb{0.0f};
+    std::atomic<float> masterShortTermLufs{-70.0f};
+    std::atomic<float> masterIntegratedLufs{-70.0f};
+    std::atomic<float> masterTruePeakDb{-70.0f};
+    std::atomic<float> masterPhaseFull{1.0f};
+    std::atomic<float> masterPhaseLow{1.0f};
+    std::atomic<float> masterMatchedGainDb{0.0f};
 
-    std::array<std::atomic<float>, kNumBands> localSpectrum {};
-    std::array<std::atomic<float>, kNumBands> masterTonalRelDb {};
+    std::array<std::atomic<float>, kNumBands> localSpectrum{};
+    std::array<std::atomic<float>, kNumBands> masterTonalRelDb{};
 
-private:
+  private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    struct GroupEditors
+    {
+        juce::CriticalSection guard;
+        std::vector<HeavyMixMasterProcessor*> processors;
+    };
+    juce::SharedResourcePointer<GroupEditors> editors;
+    mutable juce::CriticalSection sceneGuard;
+    scenes::Bank bank;
+    diagnostic::Monitor monitor;
+    int overloadHold = 0;
     void resetAllFilters();
-    void updateOversamplingState(TrackRole role, int osMode);
+    bool restoreParameters(const juce::XmlElement&, bool keepRouting);
+    void detachBus();
+    void processChunks(juce::AudioBuffer<float>&, bool);
+    void processChunk(juce::AudioBuffer<float>&, bool);
+    void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    juce::AudioBuffer<float> dry;
+    BypassDelay bypassDelay;
+    bool published = false;
+    float dryMix = -1, fastHit = 0;
+    int64_t expected = -1;
+    bool satelliteBypassed = false;
+    void updateOversamplingState(TrackRole role, int osMode, int quality);
+    SatelliteSlot* slot = nullptr;
+    uint32_t slotId = 0;
+    int lastQuality = -1;
+    Lookahead ahead;
+    production::Kick kick;
+    production::Tone tone;
+    double hostTempo = 0;
+    std::array<std::atomic<float>*, production::toolCount> toolParams{};
+    std::array<float, production::toolCount> knobs{};
+    metal::Bass bass;
+    metal::Fizz fizz;
+    metal::Width width;
+    std::array<int, 3> sources{};
 
     double currentSampleRate = 44100.0;
-    float envFollower   = 0.0f;
-    float smoothGrDb    = 0.0f;
+    float envFollower = 0.0f;
+    float smoothGrDb = 0.0f;
     float smoothOutGain = 1.0f;
 
     // Loudness-Matched A/B Bypass
-    float preMasterRms      = 0.1f;
-    float postMasterRms     = 0.1f;
+    float preMasterRms = 0.1f;
+    float postMasterRms = 0.1f;
     float matchedBypassGain = 1.0f;
-    float smoothBypassGain  = 1.0f;
+    float smoothBypassGain = 1.0f;
 
-    TrackRole lastRole        = TrackRole::MasterHub;
-    int       lastGroupIdx    = 0;
-    int       lastOsMode      = -1;
-    bool      lastAutoCleanup = false;
-    bool      lastUseMidSide  = false;
+    TrackRole lastRole = TrackRole::MasterHub;
+    int lastGroupIdx = 0;
+    int lastOsMode = -1;
+    bool lastAutoCleanup = false;
+    bool lastUseMidSide = false;
 
-    std::atomic<bool> lufsResetRequested { false };
+    std::atomic<bool> lufsResetRequested{false};
 
-    SpectrumAnalyzer      analyzer;
-    CleanupFilter         cleanupFilter;
-    PalmMuteTightener     palmMuteTightener;
-    TransientShaper       transientShaper;
+    SpectrumAnalyzer analyzer;
+    CleanupFilter cleanupFilter;
+    PalmMuteTightener palmMuteTightener;
+    TransientShaper transientShaper;
     PhaseCorrelationMeter phaseMeter;
-    MonoMaker             monoMaker;
-    MasterGlueClipper     masterClipper;
-    TruePeakLimiter       truePeakLimiter;
-    LufsMeter             lufsMeter;
+    MonoMaker monoMaker;
+    MasterGlueClipper masterClipper;
+    TruePeakLimiter truePeakLimiter;
+    LufsMeter lufsMeter;
 
     size_t osChannels = 2;
     std::unique_ptr<juce::dsp::Oversampling<float>> os2x;

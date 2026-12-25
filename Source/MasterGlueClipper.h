@@ -5,7 +5,7 @@
 // Склеечный VCA-компрессор с автокомпенсацией + мягкий клиппер (поддерживает 1x / 2x / 4x Oversampling)
 class MasterGlueClipper
 {
-public:
+  public:
     void prepare(double newSampleRate)
     {
         setSampleRate(newSampleRate);
@@ -19,6 +19,11 @@ public:
         relCoeff = 1.0f - std::exp(-1.0f / (0.085f * static_cast<float>(sampleRate))); // 85 мс
     }
 
+    void setPerformance(float preserve, float drum, float releaseMs)
+    {
+        protection = std::clamp(preserve * .7f + drum * .7f, 0.f, 1.f);
+        relCoeff = float(-std::expm1(-1000 / (sampleRate * releaseMs)));
+    }
     void reset()
     {
         env = 0.0f;
@@ -29,25 +34,25 @@ public:
     {
         if (punchAmount <= 0.001f)
         {
-            lastGrDb *= 0.8f;
+            reset();
             return;
         }
 
-        const float threshDb   = -8.0f - 12.0f * punchAmount;
-        const float ratio      = 2.8f;
-        const float driveGain  = std::pow(10.0f, (punchAmount * 6.0f) / 20.0f);
+        const float threshDb = -8.0f - 12.0f * punchAmount;
+        const float ratio = 2.8f;
+        const float driveGain = std::pow(10.0f, (punchAmount * 6.0f) / 20.0f);
         const float ceilingLin = std::pow(10.0f, std::clamp(ceilingDb, -6.0f, -0.05f) / 20.0f);
-        const float wetMix     = std::clamp(punchAmount * 10.0f, 0.0f, 1.0f);
+        const float wetMix = std::clamp(punchAmount * 10.0f, 0.0f, 1.0f);
 
         const float kneeStart = ceilingLin * 0.72f;
-        const float kneeSpan  = ceilingLin - kneeStart;
+        const float kneeSpan = ceilingLin - kneeStart;
 
         auto softClip = [ceilingLin, kneeStart, kneeSpan](float x) noexcept -> float
         {
             const float ax = std::abs(x);
             if (ax <= kneeStart)
                 return x;
-            const float excess  = (ax - kneeStart) / kneeSpan;
+            const float excess = (ax - kneeStart) / kneeSpan;
             const float clipped = kneeStart + kneeSpan * std::tanh(excess);
             return std::copysign(std::min(ceilingLin, clipped), x);
         };
@@ -70,14 +75,16 @@ public:
 
             maxGrDb = std::min(maxGrDb, grDb);
 
+            const float onset = protection * std::clamp((det - env) / (.04f + env), 0.f, 1.f);
+            grDb *= 1 - .8f * onset;
             const float compGain = std::pow(10.0f, (grDb * 0.65f) / 20.0f) * driveGain;
 
-            const float wetL = softClip(inL * compGain);
+            const float wetL = softClip(inL * compGain) * (1 - onset * .45f) + inL * (onset * .45f);
             left[i] = inL + wetMix * (wetL - inL);
 
             if (right != nullptr)
             {
-                const float wetR = softClip(inR * compGain);
+                const float wetR = softClip(inR * compGain) * (1 - onset * .45f) + inR * (onset * .45f);
                 right[i] = inR + wetMix * (wetR - inR);
             }
         }
@@ -87,10 +94,11 @@ public:
 
     float getLastGlueGrDb() const noexcept { return lastGrDb; }
 
-private:
+  private:
+    float protection = 0;
     double sampleRate = 44100.0;
     float attCoeff = 0.01f;
     float relCoeff = 0.001f;
-    float env      = 0.0f;
+    float env = 0.0f;
     float lastGrDb = 0.0f;
 };

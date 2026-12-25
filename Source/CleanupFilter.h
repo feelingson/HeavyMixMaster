@@ -6,7 +6,7 @@
 // 2nd-order Butterworth HPF + LPF (12 dB/oct) для гигиены низа и песка по ролям
 class CleanupFilter
 {
-public:
+  public:
     void prepare(double newSampleRate)
     {
         sampleRate = std::max(8000.0, newSampleRate);
@@ -17,8 +17,10 @@ public:
 
     void reset()
     {
-        hpfZ1.fill(0.0f); hpfZ2.fill(0.0f);
-        lpfZ1.fill(0.0f); lpfZ2.fill(0.0f);
+        hpfZ1.fill(0.0f);
+        hpfZ2.fill(0.0f);
+        lpfZ1.fill(0.0f);
+        lpfZ2.fill(0.0f);
     }
 
     void setCutoffs(float hpfHz, float lpfHz)
@@ -83,13 +85,13 @@ public:
         return s;
     }
 
-private:
+  private:
     double sampleRate = 44100.0;
     float lastHpfHz = -1.0f, lastLpfHz = -1.0f;
     bool hpfActive = false, lpfActive = false;
 
     float hb0 = 1.0f, hb1 = 0.0f, hb2 = 0.0f, ha1 = 0.0f, ha2 = 0.0f;
     float lb0 = 1.0f, lb1 = 0.0f, lb2 = 0.0f, la1 = 0.0f, la2 = 0.0f;
-    std::array<float, 2> hpfZ1 {}, hpfZ2 {};
-    std::array<float, 2> lpfZ1 {}, lpfZ2 {};
+    std::array<float, 2> hpfZ1{}, hpfZ2{};
+    std::array<float, 2> lpfZ1{}, lpfZ2{};
 };

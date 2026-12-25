@@ -7,22 +7,22 @@
 // tail  (-1..+1): подбирает гулкий хвост томов/бочки или вытягивает сустейн/комнату
 class TransientShaper
 {
-public:
+  public:
     void prepare(double newSampleRate)
     {
         sampleRate = std::max(8000.0, newSampleRate);
         fastAtt = 1.0f - std::exp(-1.0f / (0.0008f * static_cast<float>(sampleRate))); // 0.8 мс
-        fastRel = 1.0f - std::exp(-1.0f / (0.022f  * static_cast<float>(sampleRate))); // 22 мс
-        slowAtt = 1.0f - std::exp(-1.0f / (0.018f  * static_cast<float>(sampleRate))); // 18 мс
-        slowRel = 1.0f - std::exp(-1.0f / (0.160f  * static_cast<float>(sampleRate))); // 160 мс
+        fastRel = 1.0f - std::exp(-1.0f / (0.022f * static_cast<float>(sampleRate)));  // 22 мс
+        slowAtt = 1.0f - std::exp(-1.0f / (0.018f * static_cast<float>(sampleRate)));  // 18 мс
+        slowRel = 1.0f - std::exp(-1.0f / (0.160f * static_cast<float>(sampleRate)));  // 160 мс
         gainSmoother = 1.0f - std::exp(-1.0f / (0.003f * static_cast<float>(sampleRate)));
         reset();
     }
 
     void reset()
     {
-        fastEnv    = 0.0f;
-        slowEnv    = 0.0f;
+        fastEnv = 0.0f;
+        slowEnv = 0.0f;
         smoothGain = 1.0f;
         lastDeltaDb = 0.0f;
     }
@@ -31,7 +31,7 @@ public:
     {
         if (std::abs(punch) < 0.01f && std::abs(tail) < 0.01f)
         {
-            lastDeltaDb *= 0.8f;
+            reset();
             return;
         }
 
@@ -72,7 +72,8 @@ public:
             auto safeOut = [](float x) noexcept -> float
             {
                 const float ax = std::abs(x);
-                if (ax <= 0.92f) return x;
+                if (ax <= 0.92f)
+                    return x;
                 return std::copysign(0.92f + 0.08f * std::tanh((ax - 0.92f) / 0.08f), x);
             };
 
@@ -86,14 +87,14 @@ public:
 
     float getLastDeltaDb() const noexcept { return lastDeltaDb; }
 
-private:
+  private:
     double sampleRate = 44100.0;
     float fastAtt = 0.02f, fastRel = 0.001f;
     float slowAtt = 0.001f, slowRel = 0.0002f;
     float gainSmoother = 0.01f;
 
-    float fastEnv     = 0.0f;
-    float slowEnv     = 0.0f;
-    float smoothGain  = 1.0f;
+    float fastEnv = 0.0f;
+    float slowEnv = 0.0f;
+    float smoothGain = 1.0f;
     float lastDeltaDb = 0.0f;
 };

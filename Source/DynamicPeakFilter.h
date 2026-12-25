@@ -4,7 +4,7 @@
 
 class DynamicPeakFilter
 {
-public:
+  public:
     void prepare(double newSampleRate)
     {
         sampleRate = std::max(8000.0, newSampleRate);
@@ -21,14 +21,18 @@ public:
     {
         if (std::abs(gainDb) < 0.05f)
         {
-            b0 = 1.0f; b1 = 0.0f; b2 = 0.0f;
-            a1 = 0.0f; a2 = 0.0f;
+            reset();
+            b0 = 1.0f;
+            b1 = 0.0f;
+            b2 = 0.0f;
+            a1 = 0.0f;
+            a2 = 0.0f;
             return;
         }
 
         const float clampedFreq = std::clamp(freqHz, 20.0f, static_cast<float>(sampleRate * 0.45));
-        const float A     = std::pow(10.0f, gainDb / 40.0f);
-        const float w0    = 2.0f * 3.14159265359f * clampedFreq / static_cast<float>(sampleRate);
+        const float A = std::pow(10.0f, gainDb / 40.0f);
+        const float w0 = 2.0f * 3.14159265359f * clampedFreq / static_cast<float>(sampleRate);
         const float cosW0 = std::cos(w0);
         const float sinW0 = std::sin(w0);
         const float alpha = sinW0 / (2.0f * std::max(0.1f, qFactor));
@@ -49,7 +53,7 @@ public:
         return y;
     }
 
-private:
+  private:
     double sampleRate = 44100.0;
     float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
     float z1 = 0.0f, z2 = 0.0f;

@@ -1,16 +1,18 @@
 #pragma once
 #include <cmath>
+#include "PeakDetector.h"
+#include <cstdint>
 #include <algorithm>
 #include <array>
 
-// Измеритель громкости ITU-R BS.1770-4 (K-weighting): Short-Term LUFS (3s), Integrated LUFS и True Peak (dBTP)
+// K-weighted LUFS, histogram-based integrated gate and FIR peak estimate.
 class LufsMeter
 {
-public:
+  public:
     void prepare(double newSampleRate)
     {
         sampleRate = std::max(8000.0, newSampleRate);
-        blockSize  = std::max(1, static_cast<int>(std::round(sampleRate * 0.1)));
+        blockSize = std::max(1, static_cast<int>(std::round(sampleRate * 0.1)));
         computeKWeightingCoeffs();
         reset();
     }
@@ -21,26 +23,29 @@ public:
         {
             s1z1[ch] = s1z2[ch] = 0.0;
             s2z1[ch] = s2z2[ch] = 0.0;
-            tpHist[ch].fill(0.0f);
+            tpHist[ch].reset();
         }
         ringBlocks.fill(0.0);
-        ringIndex      = 0;
-        ringCount      = 0;
-        currentSumSq   = 0.0;
-        sampleCounter  = 0;
-        integratedSum  = 0.0;
-        integratedCnt  = 0;
-        shortTermLufs  = -70.0f;
-        integratedLufs = -70.0f;
-        truePeakDb     = -70.0f;
+        ringIndex = 0;
+        ringCount = 0;
+        currentSumSq = 0.0;
+        sampleCounter = 0;
+        shortTermLufs = -70.0f;
+        resetIntegrated();
     }
 
     void resetIntegrated() noexcept
     {
-        integratedSum  = 0.0;
-        integratedCnt  = 0;
+        histogram.fill({});
+        gateBlocks = 0;
+        currentSumSq = 0;
+        sampleCounter = 0;
+        for (auto& h : tpHist)
+            h.reset();
+        integratedSum = 0.0;
+        integratedCnt = 0;
         integratedLufs = -70.0f;
-        truePeakDb     = -70.0f;
+        truePeakDb = -70.0f;
     }
 
     void processStereo(const float* left, const float* right, int numSamples) noexcept
@@ -52,19 +57,19 @@ public:
             const float inL = left[i];
             const float inR = (right != nullptr) ? right[i] : inL;
 
-            blockPeak = std::max(blockPeak, estimateTP(0, inL));
+            blockPeak = std::max(blockPeak, tpHist[0].push(inL));
             if (right != nullptr)
-                blockPeak = std::max(blockPeak, estimateTP(1, inR));
+                blockPeak = std::max(blockPeak, tpHist[1].push(inR));
 
             const double kL = processKWeight(0, static_cast<double>(inL));
-            const double kR = (right != nullptr) ? processKWeight(1, static_cast<double>(inR)) : kL;
+            const double kR = (right != nullptr) ? processKWeight(1, static_cast<double>(inR)) : 0.0;
 
             currentSumSq += (kL * kL + kR * kR);
 
             if (++sampleCounter >= blockSize)
             {
                 const double blockPower = currentSumSq / static_cast<double>(blockSize);
-                currentSumSq  = 0.0;
+                currentSumSq = 0.0;
                 sampleCounter = 0;
 
                 ringBlocks[ringIndex] = blockPower;
@@ -78,12 +83,14 @@ public:
                 const double stMean = stSum / static_cast<double>(ringCount);
                 shortTermLufs = powerToLufs(stMean);
 
-                const float blockLufs = powerToLufs(blockPower);
-                if (blockLufs > -70.0f)
+                if (gateBlocks < 4)
+                    ++gateBlocks;
+                if (gateBlocks == 4)
                 {
-                    integratedSum += blockPower;
-                    ++integratedCnt;
-                    integratedLufs = powerToLufs(integratedSum / static_cast<double>(integratedCnt));
+                    double power = 0;
+                    for (size_t j = 1; j <= 4; ++j)
+                        power += ringBlocks[(ringIndex + kShortTermBlocks - j) % kShortTermBlocks];
+                    integrate(power * 0.25);
                 }
             }
         }
@@ -93,12 +100,44 @@ public:
             truePeakDb = currentTpDb;
     }
 
-    float getShortTermLufs()  const noexcept { return shortTermLufs; }
+    float getShortTermLufs() const noexcept { return shortTermLufs; }
     float getIntegratedLufs() const noexcept { return integratedLufs; }
-    float getTruePeakDb()     const noexcept { return truePeakDb; }
+    float getTruePeakDb() const noexcept { return truePeakDb; }
 
-private:
+  private:
     static constexpr size_t kShortTermBlocks = 30;
+
+    // 400 ms windows, 100 ms hop. Fixed storage, 0.1 LU bins.
+    struct Bin
+    {
+        double sum;
+        uint64_t count;
+    };
+    std::array<Bin, 1001> histogram{};
+    int gateBlocks = 0;
+
+    void integrate(double power) noexcept
+    {
+        const double level = -0.691 + 10 * std::log10(std::max(1e-12, power));
+        if (!(level > -70.0) || !std::isfinite(level))
+            return;
+        auto& bin = histogram[static_cast<size_t>(std::min(1000.0, (level + 70) * 10))];
+        bin.sum += power;
+        ++bin.count;
+        integratedSum += power;
+        ++integratedCnt;
+        const double gate = -10.691 + 10 * std::log10(integratedSum / static_cast<double>(integratedCnt));
+        const auto first = static_cast<size_t>(std::clamp(std::round((gate + 70) * 10), 0.0, 1000.0));
+        double sum = 0;
+        uint64_t count = 0;
+        for (size_t i = first; i < histogram.size(); ++i)
+        {
+            sum += histogram[i].sum;
+            count += histogram[i].count;
+        }
+        if (count)
+            integratedLufs = powerToLufs(sum / static_cast<double>(count));
+    }
 
     static float powerToLufs(double meanPower) noexcept
     {
@@ -110,13 +149,13 @@ private:
     void computeKWeightingCoeffs()
     {
         {
-            const double db  = 3.999843853973347;
-            const double f0  = 1681.974450955533;
-            const double Q   = 0.7071752369554196;
-            const double K   = std::tan(3.14159265358979323846 * f0 / sampleRate);
-            const double Vh  = std::pow(10.0, db / 20.0);
-            const double Vb  = std::pow(Vh, 0.4996667741545416);
-            const double a0  = 1.0 + K / Q + K * K;
+            const double db = 3.999843853973347;
+            const double f0 = 1681.974450955533;
+            const double Q = 0.7071752369554196;
+            const double K = std::tan(3.14159265358979323846 * f0 / sampleRate);
+            const double Vh = std::pow(10.0, db / 20.0);
+            const double Vb = std::pow(Vh, 0.4996667741545416);
+            const double a0 = 1.0 + K / Q + K * K;
 
             hsB0 = (Vh + Vb * K / Q + K * K) / a0;
             hsB1 = 2.0 * (K * K - Vh) / a0;
@@ -126,13 +165,13 @@ private:
         }
         {
             const double f0 = 38.13547087602444;
-            const double Q  = 0.5003270373238773;
-            const double K  = std::tan(3.14159265358979323846 * f0 / sampleRate);
+            const double Q = 0.5003270373238773;
+            const double K = std::tan(3.14159265358979323846 * f0 / sampleRate);
             const double a0 = 1.0 + K / Q + K * K;
 
-            hpB0 = 1.0 / a0;
-            hpB1 = -2.0 / a0;
-            hpB2 = 1.0 / a0;
+            hpB0 = 1.0;
+            hpB1 = -2.0;
+            hpB2 = 1.0;
             hpA1 = 2.0 * (K * K - 1.0) / a0;
             hpA2 = (1.0 - K / Q + K * K) / a0;
         }
@@ -150,30 +189,15 @@ private:
         return y2;
     }
 
-    inline float estimateTP(size_t ch, float x) noexcept
-    {
-        auto& h = tpHist[ch];
-        h[0] = h[1]; h[1] = h[2]; h[2] = h[3]; h[3] = x;
-        float peak = std::abs(h[2]);
-        const float a = -0.5f * h[0] + 1.5f * h[1] - 1.5f * h[2] + 0.5f * h[3];
-        const float b =         h[0] - 2.5f * h[1] + 2.0f * h[2] - 0.5f * h[3];
-        const float c = -0.5f * h[0]               + 0.5f * h[2];
-        const float d =         h[1];
-
-        for (float t : { 0.25f, 0.50f, 0.75f })
-            peak = std::max(peak, std::abs(((a * t + b) * t + c) * t + d));
-        return std::max(peak, std::abs(x));
-    }
-
     double sampleRate = 44100.0;
     int blockSize = 4410;
 
     double hsB0 = 1.0, hsB1 = 0.0, hsB2 = 0.0, hsA1 = 0.0, hsA2 = 0.0;
     double hpB0 = 1.0, hpB1 = 0.0, hpB2 = 0.0, hpA1 = 0.0, hpA2 = 0.0;
-    std::array<double, 2> s1z1 {}, s1z2 {}, s2z1 {}, s2z2 {};
-    std::array<std::array<float, 4>, 2> tpHist {};
+    std::array<double, 2> s1z1{}, s1z2{}, s2z1{}, s2z2{};
+    std::array<PeakDetector, 2> tpHist{};
 
-    std::array<double, kShortTermBlocks> ringBlocks {};
+    std::array<double, kShortTermBlocks> ringBlocks{};
     size_t ringIndex = 0;
     size_t ringCount = 0;
     double currentSumSq = 0.0;
@@ -181,7 +205,7 @@ private:
     double integratedSum = 0.0;
     uint64_t integratedCnt = 0;
 
-    float shortTermLufs  = -70.0f;
+    float shortTermLufs = -70.0f;
     float integratedLufs = -70.0f;
-    float truePeakDb     = -70.0f;
+    float truePeakDb = -70.0f;
 };

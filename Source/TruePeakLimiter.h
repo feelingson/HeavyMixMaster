@@ -6,7 +6,7 @@
 // Brickwall True-Peak Limiter (4-точечная кубическая интерполяция Catmull-Rom, поддержка 1x/2x/4x OS)
 class TruePeakLimiter
 {
-public:
+  public:
     void prepare(double newSampleRate)
     {
         setSampleRate(newSampleRate);
@@ -15,7 +15,7 @@ public:
 
     void setSampleRate(double newSampleRate) noexcept
     {
-        sampleRate   = std::max(8000.0, newSampleRate);
+        sampleRate = std::max(8000.0, newSampleRate);
         relFastCoeff = 1.0f - std::exp(-1.0f / (0.045f * static_cast<float>(sampleRate)));
     }
 
@@ -27,27 +27,31 @@ public:
         histR.fill(0.0f);
     }
 
-    void processStereo(float* left, float* right, int numSamples, float driveDb, float ceilingDb, bool enabled) noexcept
+    void processStereo(float* left, float* right, int numSamples, float driveDb, float ceilingDb,
+                       bool enabled) noexcept
     {
         if (!enabled)
         {
-            lastGrDb *= 0.8f;
+            reset();
             return;
         }
 
-        const float inputGain  = std::pow(10.0f, std::clamp(driveDb, 0.0f, 12.0f) / 20.0f);
+        const float inputGain = std::pow(10.0f, std::clamp(driveDb, 0.0f, 12.0f) / 20.0f);
         const float ceilingLin = std::pow(10.0f, std::clamp(ceilingDb, -6.0f, -0.05f) / 20.0f);
 
         auto estimateTruePeak = [](std::array<float, 4>& h, float x) noexcept -> float
         {
-            h[0] = h[1]; h[1] = h[2]; h[2] = h[3]; h[3] = x;
+            h[0] = h[1];
+            h[1] = h[2];
+            h[2] = h[3];
+            h[3] = x;
             float peak = std::abs(h[2]);
             const float a = -0.5f * h[0] + 1.5f * h[1] - 1.5f * h[2] + 0.5f * h[3];
-            const float b =         h[0] - 2.5f * h[1] + 2.0f * h[2] - 0.5f * h[3];
-            const float c = -0.5f * h[0]               + 0.5f * h[2];
-            const float d =         h[1];
+            const float b = h[0] - 2.5f * h[1] + 2.0f * h[2] - 0.5f * h[3];
+            const float c = -0.5f * h[0] + 0.5f * h[2];
+            const float d = h[1];
 
-            for (float t : { 0.25f, 0.50f, 0.75f })
+            for (float t : {0.25f, 0.50f, 0.75f})
             {
                 const float interp = ((a * t + b) * t + c) * t + d;
                 peak = std::max(peak, std::abs(interp));
@@ -64,7 +68,7 @@ public:
 
             const float tpL = estimateTruePeak(histL, sL);
             const float tpR = (right != nullptr) ? estimateTruePeak(histR, sR) : tpL;
-            const float tp  = std::max(tpL, tpR);
+            const float tp = std::max(tpL, tpR);
 
             const float desiredGain = (tp > ceilingLin) ? (ceilingLin / tp) : 1.0f;
 
@@ -98,11 +102,11 @@ public:
 
     float getLastLimiterGrDb() const noexcept { return lastGrDb; }
 
-private:
-    double sampleRate   = 44100.0;
-    float relFastCoeff  = 0.001f;
-    float gain          = 1.0f;
-    float lastGrDb      = 0.0f;
-    std::array<float, 4> histL {};
-    std::array<float, 4> histR {};
+  private:
+    double sampleRate = 44100.0;
+    float relFastCoeff = 0.001f;
+    float gain = 1.0f;
+    float lastGrDb = 0.0f;
+    std::array<float, 4> histL{};
+    std::array<float, 4> histR{};
 };

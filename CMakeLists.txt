@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment version")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Build Universal Binary")
 
-project(HeavyMixMaster VERSION 1.1.0)
+project(HeavyMixMaster VERSION 1.5.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,6 +13,7 @@ FetchContent_Declare(
     JUCE
     GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
     GIT_TAG 8.0.4
+    GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(JUCE)
 
@@ -52,3 +53,20 @@ target_link_libraries(HeavyMixMaster
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags
 )
+
+option(HMM_TESTS "Build DSP and JUCE processor tests" OFF)
+if(HMM_TESTS)
+    enable_testing()
+    add_executable(HmmDspTests Tests/Dsp.cpp)
+    target_include_directories(HmmDspTests PRIVATE Source)
+    add_test(NAME dsp COMMAND HmmDspTests)
+
+    add_executable(HmmMetalTests Tests/Metal.cpp)
+    target_include_directories(HmmMetalTests PRIVATE Source)
+    add_test(NAME metal COMMAND HmmMetalTests)
+
+    add_executable(HmmProcessorTests Tests/Processor.cpp)
+    target_include_directories(HmmProcessorTests PRIVATE Source)
+    target_link_libraries(HmmProcessorTests PRIVATE HeavyMixMaster juce::juce_audio_utils juce::juce_dsp)
+    add_test(NAME processor COMMAND HmmProcessorTests)
+endif()
