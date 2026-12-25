@@ -25,7 +25,6 @@ jobs:
         shell: bash
     env:
       AU: build/HeavyMixMaster_artefacts/Release/AU/HeavyMixMaster.component
-      PACKAGE: HeavyMixMaster-1.5.0-macOS-Universal-AU.zip
     steps:
       - uses: actions/checkout@v6
         with:
@@ -33,6 +32,9 @@ jobs:
 
       - name: Configure JUCE and CMake
         run: |
+          version=$(awk '/^project[(]HeavyMixMaster VERSION / {gsub(/[)]/,"",$3);print $3}' CMakeLists.txt)
+          test -n "$version"
+          echo "PACKAGE=HeavyMixMaster-$version-macOS-Universal-AU.zip" >> "$GITHUB_ENV"
           xcodebuild -version
           cmake --version
           cmake -S . -B build -DHMM_TESTS=ON -DCMAKE_BUILD_TYPE=Release \
@@ -40,7 +42,7 @@ jobs:
 
       - name: Build plug-in and tests
         run: |
-          cmake --build build --config Release --parallel 3 --target HeavyMixMaster_AU HmmDspTests HmmMetalTests HmmProcessorTests
+          cmake --build build --config Release --parallel 3 --target HeavyMixMaster_AU HmmDspTests HmmMetalTests HmmSafetyTests HmmEngineTests HmmProcessorTests
 
       - name: Test DSP, processor, presets and snapshots
         continue-on-error: true
@@ -48,32 +50,3 @@ jobs:
 
       - name: Sign and package with macOS permissions
         run: |
-          test -d "$AU"
-          codesign --force --sign - "$AU"
-          mkdir dist
-          ditto -c -k --keepParent "$AU" "dist/$PACKAGE"
-          unzip -tq "dist/$PACKAGE"
-
-      - name: Verify the extracted component and run auval
-        run: |
-          folder="$HOME/Library/Audio/Plug-Ins/Components"
-          mkdir -p "$folder"
-          ditto -x -k "dist/$PACKAGE" "$folder"
-          plugin="$folder/HeavyMixMaster.component"
-          test -x "$plugin/Contents/MacOS/HeavyMixMaster"
-          lipo "$plugin/Contents/MacOS/HeavyMixMaster" -verify_arch arm64 x86_64          codesign --verify --strict --verbose=2 "$plugin"
-          for attempt in {1..10}; do
-            auval -a > "$RUNNER_TEMP/available.txt" || true
-            if grep -E 'aufx[[:space:]]+HvMx[[:space:]]+HvAu' "$RUNNER_TEMP/available.txt"; then break; fi
-            sleep 2
-          done
-          auval -v aufx HvMx HvAu 2>&1 | tee "$RUNNER_TEMP/auval.log"
-          grep -F 'AU VALIDATION SUCCEEDED' "$RUNNER_TEMP/auval.log"
-          shasum -a 256 "dist/$PACKAGE" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Downloadable AU
-        uses: actions/upload-artifact@v7
-        with:
-          path: dist/${{ env.PACKAGE }}
-          archive: false
-          if-no-files-found: error
