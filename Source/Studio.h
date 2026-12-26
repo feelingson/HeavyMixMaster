@@ -16,6 +16,8 @@ class Studio final : public juce::Component
     bool ru = false, preview = false, applied = false, scanning = false;
     unsigned lastFrame = 0;
     double elapsed = 0;
+    float duckHz = 0, duckDb = 0;
+    Str duckTrack;
     struct Row
     {
         Str id, name;
@@ -91,6 +93,8 @@ class Studio final : public juce::Component
                     return;
                 if (preview)
                 {
+                    u.previewGroup = int(p.value("mixGroup"));
+                    u.previewRole = a.role;
                     u.previewBase = a.base;
                     u.previewTrim = a.goal - a.base;
                 }
@@ -484,6 +488,25 @@ class Studio final : public juce::Component
         }
         if (page == 1)
         {
+            btn(t("Find masking", "Маскировка"), 511, 414, 128,
+                [this]
+                {
+                    if (duckHz > 0)
+                    {
+                        remember("focusHz", p.value("focusHz"), std::clamp(duckHz, 45.f, 8000.f));
+                        put(p, "focusHz", std::clamp(duckHz, 45.f, 8000.f));
+                    }
+                });
+            btn(t("Find peak", "Найти пик"), 649, 414, 113,
+                [this]
+                {
+                    int k = 12;
+                    for (int i = 13; i <= 15; ++i)
+                        if (p.masterTonalRelDb[i] > p.masterTonalRelDb[k])
+                            k = i;
+                    remember("focusHz", p.value("focusHz"), kBandCentersHz[k]);
+                    put(p, "focusHz", kBandCentersHz[k]);
+                });
             knob("focusHz", 20, 363);
             knob("focusGain", 400, 363);
             btn(
@@ -681,6 +704,8 @@ class Studio final : public juce::Component
         auto now = p.framesSeen.load();
         double dt = (now - lastFrame) / std::max(8000., p.getSampleRate());
         lastFrame = now;
+        duckHz = duckDb = 0;
+        duckTrack.clear();
         bool changed = false;
         std::vector<Str> ids;
         visit(
@@ -708,6 +733,12 @@ class Studio final : public juce::Component
                                ? juce::Colour::fromHSV(float(u.value("role") / 14), .57f, .95f, 1.f)
                                : u.hostTrack.colour;
                 a.meter = u.currentInputLevel;
+                if (!mute && u.currentGainReductionDb.load() < duckDb && u.activeConflictFreqHz > 0)
+                {
+                    duckDb = u.currentGainReductionDb;
+                    duckHz = u.activeConflictFreqHz;
+                    duckTrack = a.name;
+                }
                 a.trim = u.value("outputTrimDb");
                 a.duck = u.value("duckTrim");
                 if (scanning && dt > 0)
@@ -727,12 +758,12 @@ class Studio final : public juce::Component
             layout();
         if (ids != order)
         {
+            cancel();
             for (auto it = rows.begin(); it != rows.end();)
                 if (std::find(ids.begin(), ids.end(), it->first) == ids.end())
                     it = rows.erase(it);
                 else
                     ++it;
-            cancel();
             order = ids;
             offset = 0;
             layout();
@@ -900,9 +931,13 @@ class Studio final : public juce::Component
                 line(t("Presence peak   ", "Пик верхней середины   ") + Str(int(kBandCentersHz[k])) +
                          " Hz     Crest  " + fmt(a[2]) + " dB",
                      20, 477);
-                line(a[2] < 7 ? t("Check transients. Reduce drive.", "Проверьте атаки. Уменьшите Drive.")
-                              : t("Check masking in Balance / Duck GR", "Проверьте маскировку в Баланс / Duck GR"),
+                line(a[2] < 7
+                         ? t("Check transients. Reduce drive.", "Проверьте атаки. Уменьшите Drive.")
+                         : t("Check masking in Assistant / Duck GR", "Проверьте маскировку в Ассистент / Duck GR"),
                      20, 512);
+                line(duckHz > 0 ? duckTrack + "     " + fmt(duckHz) + " Hz     " + fmt(duckDb) + " dB"
+                                : t("No active ducking", "Нет активного подавления"),
+                     20, 547, 717, true);
                 line(t("Disable auditions before real-time export.",
                        "Перед экспортом в реальном времени отключите прослушивание."),
                      20, 594, 730, true);
@@ -920,6 +955,9 @@ class Studio final : public juce::Component
                     line("Crest   " + fmt(a[2]) + " / " + fmt(b[2]) + " dB       Mid width   " + fmt(a[6]) + " / " +
                              fmt(b[6]),
                          20, 551);
+                    line("TP   " + fmt(a[1]) + "   /   " + fmt(b[1] + a[0] - b[0]) + " dBTP     " +
+                             t("at equal LUFS", "при равной LUFS"),
+                         20, 582);
                 }
             }
         }

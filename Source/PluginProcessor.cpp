@@ -743,11 +743,22 @@ void HeavyMixMasterProcessor::processChunk(juce::AudioBuffer<float>& buffer, boo
         grp.overflow.fetch_add(slot ? -1 : 1);
     const bool localBypass = apvts.getRawParameterValue("localBypass")->load() > .5f;
     const bool audition = isDuckedRole(role) && apvts.getRawParameterValue("deltaSolo")->load() > .5f;
+    const bool globalBypass = grp.globalBypass.load();
+    auto solo = isNonRealtime() ? nullptr : grp.soloUnit.load();
+    const bool muted = value("channelMute") > .5f && !hostBypass && !globalBypass;
+    const bool gated = muted || (solo && solo != this);
     auto publish = [&](float gr)
     {
         overloadHold = std::max(0, overloadHold - numSamples);
         if (buffer.getMagnitude(0, numSamples) >= 1.f)
             overloadHold = int(currentSampleRate * 2);
+        // A persistent mute must not drive another channel's sidechain.
+        // Solo is monitor-only and deliberately preserves the full mix detector.
+        if (slot && muted)
+        {
+            slot->publish({}, 0, 0, 0, 0, grp.masterTick.load(), slotId, 0, 1);
+            return;
+        }
         if (slot)
             slot->publish(analyzer.linearPower, envFollower, gr, activeConflictFreqHz.load(), trigger.load(),
                           grp.masterTick.load(), slotId, fastHit,
@@ -763,10 +774,6 @@ void HeavyMixMasterProcessor::processChunk(juce::AudioBuffer<float>& buffer, boo
             localSpectrum[b].store(bands[b], std::memory_order_relaxed);
         }
     }
-
-    auto solo = isNonRealtime() ? nullptr : grp.soloUnit.load();
-    bool gated = value("channelMute") > .5f || (solo && solo != this);
-    const bool globalBypass = grp.globalBypass.load(std::memory_order_relaxed);
 
     if (hostBypass || globalBypass || localBypass || command == 1)
     {
@@ -1280,7 +1287,8 @@ void HeavyMixMasterProcessor::processChunk(juce::AudioBuffer<float>& buffer, boo
     currentAutoLevelDb.store(autoLevelDb, std::memory_order_relaxed);
 
     float localTrimDb = value("outputTrimDb");
-    if (!isNonRealtime() && std::abs(localTrimDb - previewBase.load()) < .001f)
+    if (!isNonRealtime() && previewGroup == groupIdx && previewRole == int(role) &&
+        std::abs(localTrimDb - previewBase.load()) < .001f)
         localTrimDb += previewTrim.load();
     const float targetGain = deltaSolo ? 1.0f : std::pow(10.0f, (autoLevelDb + localTrimDb) / 20.0f);
     const float gainStep = (targetGain - smoothOutGain) / static_cast<float>(numSamples);

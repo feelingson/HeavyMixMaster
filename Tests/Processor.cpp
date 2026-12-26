@@ -314,8 +314,14 @@ int main()
     CHECK(signal(r2) == .25f);
     change(r2, "channelMute", 1);
     CHECK(signal(r2) == 0);
+    auto& mutedBus = processor.mixBus->group(2);
+    mutedBus.aggregate(mutedBus.masterTick.load(), 7200);
+    auto& mutedRole = mutedBus.roleData(TrackRole::RiffGuitar1);
+    CHECK(mutedRole.count == 1 && mutedRole.env == 0);
     change(r2, "channelMute", 0);
     CHECK(signal(r2) == .25f);
+    mutedBus.aggregate(mutedBus.masterTick.load(), 7200);
+    CHECK(mutedRole.env > 0);
     change(r1, "mixGroup", 2);
     signal(r1);
     CHECK(!group.soloUnit.load());

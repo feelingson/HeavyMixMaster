@@ -79,6 +79,7 @@ class HeavyMixMasterProcessor : public juce::AudioProcessor
     void updateTrackProperties(const TrackProperties& props) override { hostTrack = props; }
     std::atomic<float> cpu{0};
     friend class Studio;
+    std::atomic<int> previewGroup{-1}, previewRole{-1};
     std::atomic<float> previewTrim{0}, previewBase{0}, previewEQ{0};
     std::atomic<float> drivePreview{-1}, driveBase{0};
     std::atomic<int> listenMode{0};
