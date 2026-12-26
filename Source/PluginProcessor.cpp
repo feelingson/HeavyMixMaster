@@ -22,6 +22,8 @@ HeavyMixMasterProcessor::HeavyMixMasterProcessor()
     for (auto& v : masterTonalRelDb)
         v.store(-20);
     const juce::ScopedLock lock(editors->guard);
+    for (auto& x : correction)
+        x = 0;
     editors->processors.push_back(this);
 }
 
@@ -123,6 +125,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout HeavyMixMasterProcessor::cre
     for (size_t j = 0; j < engine::count; ++j)
         params.push_back(
             std::make_unique<juce::AudioParameterFloat>(Id{engine::ids[j], 5}, engine::names[j], 0.f, 1.f, 0.f));
+    for (auto s : studio::specs)
+        params.push_back(
+            std::make_unique<juce::AudioParameterFloat>(Id{s.id, s.version}, s.label, s.lo, s.hi, s.init));
     return {params.begin(), params.end()};
 }
 
@@ -140,6 +145,7 @@ void HeavyMixMasterProcessor::resetAllFilters()
     bypassDelay.reset();
     dryMix = -1;
     fastHit = 0;
+    chain.prepare(currentSampleRate);
     kick.prepare(currentSampleRate);
     tone.prepare(currentSampleRate);
     engineUnit.prepare(currentSampleRate);
@@ -282,7 +288,15 @@ void HeavyMixMasterProcessor::releaseResources()
 
 void HeavyMixMasterProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
+    const auto beforeTicks = juce::Time::getHighResolutionTicks();
     processChunks(buffer, false);
+    if (buffer.getNumSamples() > 0)
+    {
+        float load =
+            float(100 * juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - beforeTicks) *
+                  currentSampleRate / buffer.getNumSamples());
+        cpu.store(cpu.load() * .95f + load * .05f);
+    }
 }
 
 void HeavyMixMasterProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -292,6 +306,10 @@ void HeavyMixMasterProcessor::processBlockBypassed(juce::AudioBuffer<float>& buf
 
 void HeavyMixMasterProcessor::detachBus()
 {
+    for (int g = 0; g < 4; ++g)
+        mixBus->group(g).forget(this);
+    gate = 1;
+    previewTrim = 0;
     if (!published)
         return;
     auto& group = mixBus->group(lastGroupIdx);
@@ -397,6 +415,7 @@ void HeavyMixMasterProcessor::processChunk(juce::AudioBuffer<float>& buffer, boo
 
     if (role != TrackRole::MasterHub && calibration.state == Calibration::requested)
         calibration.state = Calibration::noSignal;
+    framesSeen.fetch_add(numSamples, std::memory_order_relaxed);
     published = true;
     auto& grp = mixBus->group(groupIdx);
     for (size_t i = 0; i < knobs.size(); ++i)
@@ -524,6 +543,11 @@ void HeavyMixMasterProcessor::processChunk(juce::AudioBuffer<float>& buffer, boo
                                 getLatencySamples());
 
         {
+            chain.guard.process(chL, chR, numSamples, value("resGuard"));
+            if (value("toneOn") >= .5f)
+                chain.process(chL, chR, numSamples, value("focusHz"),
+                              std::clamp(value("focusGain") + (isNonRealtime() ? 0.f : previewEQ.load()), -4.f, 4.f),
+                              hasReference ? value("refAmount") : 0.f, correction);
             // 1) Low-End Mono Maker (24 dB/oct Side HPF)
             const float monoHz = apvts.getRawParameterValue("monoBassHz")->load();
             masterClipper.setPerformance(
@@ -531,14 +555,24 @@ void HeavyMixMasterProcessor::processChunk(juce::AudioBuffer<float>& buffer, boo
                 knobs[production::impact] *
                     std::clamp(grp.kickHit.load() * 3 + grp.roleData(TrackRole::Snare).env.load() * 2, 0.f, 1.f),
                 production::timed(85, hostTempo, knobs[production::tempo], 4));
-            width.process(chL, chR, numSamples, apvts.getRawParameterValue("width")->load() * .01f);
+            if (value("widthOn") >= .5f)
+                width.process(chL, chR, numSamples, apvts.getRawParameterValue("width")->load() * .01f);
             monoMaker.setCutoff(monoHz);
-            monoMaker.processStereo(chL, chR, numSamples);
+            if (value("monoOn") >= .5f)
+                monoMaker.processStereo(chL, chR, numSamples);
+            chain.compress(chL, chR, numSamples, value("multi"));
+            masterClipper.glue = value("glueOn") >= .5f;
+            masterClipper.clip = value("clipOn") >= .5f;
+            masterClipper.saturation = value("satMix");
+            masterClipper.style = int(std::round(value("character")));
 
             // 2) Master Glue + Soft Clipper + True-Peak Limiter (с 1x / 2x / 4x Oversampling)
             const float punch = apvts.getRawParameterValue("masterPunch")->load();
             const bool limOn = apvts.getRawParameterValue("limiterOn")->load() > 0.5f;
-            const float limDrv = apvts.getRawParameterValue("limiterDrive")->load();
+            float limDrv = value("limiterDrive");
+            float temp = drivePreview.load();
+            if (!isNonRealtime() && temp >= 0 && std::abs(limDrv - driveBase.load()) < .001f)
+                limDrv = temp;
 
             juce::dsp::Oversampling<float>* activeOs = nullptr;
             if (static_cast<size_t>(numChannels) == osChannels)
@@ -661,6 +695,8 @@ void HeavyMixMasterProcessor::processChunk(juce::AudioBuffer<float>& buffer, boo
             }
         }
 
+        if (!isNonRealtime() && !hostBypass && !bypassOn)
+            chain.listen(chL, chR, numSamples, value("focusHz"), listenMode.load());
         calibration.collect(grp, groupIdx, presetIdx, currentSampleRate, numSamples, inputLevel, masterTonalRelDb);
         currentGainReductionDb.store(0.0f, std::memory_order_relaxed);
         activeConflictFreqHz.store(0.0f, std::memory_order_relaxed);
@@ -707,11 +743,22 @@ void HeavyMixMasterProcessor::processChunk(juce::AudioBuffer<float>& buffer, boo
         grp.overflow.fetch_add(slot ? -1 : 1);
     const bool localBypass = apvts.getRawParameterValue("localBypass")->load() > .5f;
     const bool audition = isDuckedRole(role) && apvts.getRawParameterValue("deltaSolo")->load() > .5f;
+    const bool globalBypass = grp.globalBypass.load();
+    auto solo = isNonRealtime() ? nullptr : grp.soloUnit.load();
+    const bool muted = value("channelMute") > .5f && !hostBypass && !globalBypass;
+    const bool gated = muted || (solo && solo != this);
     auto publish = [&](float gr)
     {
         overloadHold = std::max(0, overloadHold - numSamples);
         if (buffer.getMagnitude(0, numSamples) >= 1.f)
             overloadHold = int(currentSampleRate * 2);
+        // A persistent mute must not drive another channel's sidechain.
+        // Solo is monitor-only and deliberately preserves the full mix detector.
+        if (slot && muted)
+        {
+            slot->publish({}, 0, 0, 0, 0, grp.masterTick.load(), slotId, 0, 1);
+            return;
+        }
         if (slot)
             slot->publish(analyzer.linearPower, envFollower, gr, activeConflictFreqHz.load(), trigger.load(),
                           grp.masterTick.load(), slotId, fastHit,
@@ -728,8 +775,6 @@ void HeavyMixMasterProcessor::processChunk(juce::AudioBuffer<float>& buffer, boo
         }
     }
 
-    const bool globalBypass = grp.globalBypass.load(std::memory_order_relaxed);
-
     if (hostBypass || globalBypass || localBypass || command == 1)
     {
         satelliteBypassed = true;
@@ -740,6 +785,10 @@ void HeavyMixMasterProcessor::processChunk(juce::AudioBuffer<float>& buffer, boo
         currentAutoLevelDb.store(0.0f, std::memory_order_relaxed);
         trigger = 0;
         fizzCut = 0;
+        if (!hostBypass && !globalBypass)
+            gateOutput(buffer, gated);
+        else
+            gate = 1;
         publish(0);
         return;
     }
@@ -805,7 +854,8 @@ void HeavyMixMasterProcessor::processChunk(juce::AudioBuffer<float>& buffer, boo
     // 3C. Palm-Mute Tightener на рифф-гитарах (110–250 Гц self-ducking)
     // =========================================================================
     const bool deltaSolo =
-        isDuckedRole(role) && (command == 2 || apvts.getRawParameterValue("deltaSolo")->load() > 0.5f);
+        isDuckedRole(role) && ((!isNonRealtime() && grp.deltaUnit.load() == this) || command == 2 ||
+                               apvts.getRawParameterValue("deltaSolo")->load() > 0.5f);
     auto* left = buffer.getWritePointer(0);
     auto* right = numChannels > 1 ? buffer.getWritePointer(1) : nullptr;
     const int guitars =
@@ -1236,7 +1286,10 @@ void HeavyMixMasterProcessor::processChunk(juce::AudioBuffer<float>& buffer, boo
         grp.autoLevel.load(std::memory_order_relaxed) ? ((grp.focusForRole(role) - 0.5f) * 6.0f) : 0.0f;
     currentAutoLevelDb.store(autoLevelDb, std::memory_order_relaxed);
 
-    const float localTrimDb = apvts.getRawParameterValue("outputTrimDb")->load();
+    float localTrimDb = value("outputTrimDb");
+    if (!isNonRealtime() && previewGroup == groupIdx && previewRole == int(role) &&
+        std::abs(localTrimDb - previewBase.load()) < .001f)
+        localTrimDb += previewTrim.load();
     const float targetGain = deltaSolo ? 1.0f : std::pow(10.0f, (autoLevelDb + localTrimDb) / 20.0f);
     const float gainStep = (targetGain - smoothOutGain) / static_cast<float>(numSamples);
 
@@ -1328,6 +1381,7 @@ void HeavyMixMasterProcessor::processChunk(juce::AudioBuffer<float>& buffer, boo
     if (targetGr3Db < -.05f)
         sources[2] = int(from3);
     trigger = maxGr > -.05f ? 0 : sources[maxGr == smoothGr1Db ? 0 : maxGr == smoothGr2Db ? 1 : 2];
+    gateOutput(buffer, gated);
     publish(maxGr);
 }
 
@@ -1365,13 +1419,14 @@ bool HeavyMixMasterProcessor::restoreParameters(const juce::XmlElement& xml, boo
             return false;
         if (range.interval > 0 && std::abs(range.snapToLegalValue(value) - value) > 1e-5f)
             return false;
-        if (keepRouting && (id == "role" || id == "mixGroup"))
+        if (keepRouting && (id == "role" || id == "mixGroup" || id == "channelMute"))
             continue;
         node.setProperty("value", value, nullptr);
     }
     if (seen.size() != next.getNumChildren())
     {
-        if (seen.size() != 32 && seen.size() != 39 && seen.size() != 41 && seen.size() != 52)
+        if (seen.size() != 32 && seen.size() != 39 && seen.size() != 41 && seen.size() != 52 && seen.size() != 66 &&
+            seen.size() != 69 && seen.size() != 81)
             return false;
         int idx = 0;
         for (auto* param : getParameters())
@@ -1386,6 +1441,8 @@ bool HeavyMixMasterProcessor::restoreParameters(const juce::XmlElement& xml, boo
                     return false;
                 continue;
             }
+            if (keepRouting && id == "channelMute")
+                continue;
             auto value = p->convertFrom0to1(p->getDefaultValue());
             if (id == "quality")
                 value = 0;
@@ -1415,6 +1472,11 @@ bool HeavyMixMasterProcessor::restoreParameters(const juce::XmlElement& xml, boo
     }
     else
         hasReference = false;
+    for (int i = 0; i < 16; ++i)
+    {
+        double v = xml.getDoubleAttribute("eq" + juce::String(i), 0);
+        correction[i] = std::isfinite(v) ? float(std::clamp(v, -200., 200.)) : 0.f;
+    }
     diagnostic::Values saved{};
     bool measured = xml.hasAttribute("metric0") && hasReference;
     if (measured)
@@ -1454,6 +1516,10 @@ void HeavyMixMasterProcessor::getStateInformation(juce::MemoryBlock& destData)
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     writeReference(*xml);
     {
+        const juce::ScopedLock lock(editors->guard);
+        xml->setAttribute("channelUuid", channelId);
+    }
+    {
         const juce::ScopedLock lock(sceneGuard);
         for (int i = 0; i < 4; ++i)
             if (bank[size_t(i)].valid())
@@ -1467,6 +1533,30 @@ void HeavyMixMasterProcessor::setStateInformation(const void* data, int sizeInBy
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, sizeInBytes));
     if (xml && restoreParameters(*xml, false))
     {
+        {
+            const juce::ScopedLock guard(editors->guard);
+            auto id = xml->getStringAttribute("channelUuid");
+            if (id.length() == 32 && id.containsOnly("0123456789abcdefABCDEF"))
+            {
+                bool used = false;
+                for (auto* u : editors->processors)
+                    if (u != this && u->channelId == id)
+                        used = true;
+                if (!used)
+                    channelId = id;
+            }
+            for (int i = 0; i < 4; ++i)
+            {
+                auto& bus = mixBus->group(i);
+                bus.forget(this);
+                if (bus.owner == this)
+                    bus.clearListen();
+            }
+            previewTrim = 0;
+            listenMode = 0;
+            drivePreview = -1;
+            previewEQ = 0;
+        }
         scenes::Bank restored{};
         for (int i = 0; i < 4; ++i)
             restored[size_t(i)] =
@@ -1485,12 +1575,17 @@ void HeavyMixMasterProcessor::setReference(const std::array<float, kNumBands>& c
 {
     for (size_t i = 0; i < curve.size(); ++i)
         reference[i] = curve[i];
+    for (auto& x : correction)
+        x = 0;
     hasReference = true;
     updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
 }
 
 void HeavyMixMasterProcessor::writeReference(juce::XmlElement& xml) const
 {
+    if (hasReference)
+        for (int i = 0; i < 16; ++i)
+            xml.setAttribute("eq" + juce::String(i), double(correction[i].load()));
     if (hasReference && refMeasured)
     {
         const auto m = refMetrics.get();
@@ -1641,7 +1736,7 @@ int HeavyMixMasterProcessor::groupScene(size_t index, bool store)
                     continue;
                 auto id = ranged->getParameterID();
                 if (id == "role" || id == "mixGroup" || id == "deltaSolo" || id == "localBypass" ||
-                    id == "globalBypass")
+                    id == "globalBypass" || id == "channelMute")
                     continue;
                 if (std::abs(param->getValue() - value) < 1e-7f)
                     continue;

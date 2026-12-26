@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "MasterGlueClipper.h"
 #include "Scenes.h"
 #include <vector>
 #include <cstdio>
@@ -15,6 +16,26 @@
 using namespace engine;
 int main()
 {
+    CHECK(studio::trim(0, -40, -10) == 3 && studio::trim(-5, -10, -20) == -6);
+    CHECK(scenes::Part::decode("HMM3 bad").capture.empty());
+    studio::Chain chain;
+    chain.prepare(48000);
+    float l[2] = {1, -1}, r[2] = {-1, 1};
+    chain.listen(l, r, 2, 1000, 2);
+    CHECK(l[0] == 0 && r[1] == 0);
+    for (int mode = 0; mode < 6; ++mode)
+    {
+        MasterGlueClipper m;
+        m.prepare(192000);
+        m.style = mode;
+        m.saturation = .5;
+        for (int j = 0; j < 1024; ++j)
+        {
+            float x = 2 * std::sin(.1 * j);
+            m.processStereo(&x, nullptr, 1, .5, -1);
+            CHECK(std::isfinite(x) && std::abs(x) < 1.1);
+        }
+    }
     Series s;
     CHECK(s.update(1, 5) == 0);
     CHECK(s.update(.03f, 90) == 0);

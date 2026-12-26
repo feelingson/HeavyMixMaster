@@ -237,6 +237,14 @@ struct MixGroupBus
     std::array<RoleChannelData, kNumRoles> channels{};
     std::array<SatelliteSlot, 64> slots{};
     std::array<SlotFrame, 64> cache{};
+    std::atomic<const void*> soloUnit{nullptr},deltaUnit{nullptr};
+    void clearListen() noexcept {soloUnit=nullptr;deltaUnit=nullptr;}
+    void forget(const void* unit) noexcept {
+        auto* expected=unit;
+        soloUnit.compare_exchange_strong(expected,nullptr);
+        expected=unit;
+        deltaUnit.compare_exchange_strong(expected,nullptr);
+    }
     std::atomic<const void*> owner{nullptr};
     std::atomic<int> duplicates{0}, overflow{0};
     std::atomic<float> kickHit{0};
@@ -250,6 +258,7 @@ struct MixGroupBus
     {
         if (owner.load() != ptr)
             return;
+        clearListen();
         resetControls();
         cache.fill({});
         owner.store(nullptr);

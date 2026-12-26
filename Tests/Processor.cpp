@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "ReferenceReader.h"
+#include "Studio.h"
 #include <cstdlib>
 #include <cstdio>
 #include <cmath>
@@ -56,7 +57,7 @@ int main()
         CHECK(writer->writeFromAudioSampleBuffer(test, 0, 48000));
     }
     ReferenceReader reader;
-    reader.read(sample.getFile());
+    reader.batch({sample.getFile(), sample.getFile()}, 0, 1);
     CHECK(reader.metrics[diagnostic::loudness] > -30 && reader.metrics[diagnostic::lowWidth] == 0);
     CHECK(reader.state == 1 && reader.curve[9] > 10);
     HeavyMixMasterProcessor processor;
@@ -212,6 +213,14 @@ int main()
     CHECK_PARAM(processor, "roomComp", .5f);
     set("role", 0);
     auto legacy = processor.apvts.copyState();
+    for (auto s : studio::specs)
+        legacy.removeChild(legacy.getChildWithProperty("id", s.id), nullptr);
+    CHECK(legacy.getNumChildren() == 66);
+    CHECK(legacy.createXml()->writeTo(preset.getFile()));
+    set("satMix", .6f);
+    CHECK(processor.loadUserPreset(preset.getFile()));
+    CHECK_PARAM(processor, "satMix", 0);
+    CHECK_PARAM(processor, "glueOn", 1);
     for (auto id : engine::ids)
         legacy.removeChild(legacy.getChildWithProperty("id", id), nullptr);
     CHECK(legacy.getNumChildren() == 52);
@@ -273,6 +282,76 @@ int main()
     change(r2, "mixGroup", 1);
     processor.setStateInformation(state.getData(), int(state.getSize()));
     CHECK(processor.storedCount(0) == 3 && processor.groupScene(0, false) == 3);
+    CHECK(processor.getParameters().size() == int(scenes::parameterCount));
+    juce::MemoryBlock channelState;
+    r1.getStateInformation(channelState);
+    r2.setStateInformation(channelState.getData(), int(channelState.getSize()));
+    CHECK(r1.channelId != r2.channelId);
+    auto savedId = r1.channelId;
+    r1.setStateInformation(channelState.getData(), int(channelState.getSize()));
+    CHECK(r1.channelId == savedId);
+    for (auto* r : {&r1, &r2})
+    {
+        change(*r, "localBypass", 1);
+        r->prepareToPlay(48000, 512);
+    }
+    auto signal = [&](HeavyMixMasterProcessor& unit)
+    {
+        juce::AudioBuffer<float> block(2, 512);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < 512; ++i)
+                block.setSample(c, i, .25f);
+        unit.processBlock(block, midi);
+        return block.getSample(0, 511);
+    };
+    auto& group = processor.mixBus->group(1);
+    group.soloUnit = &r1;
+    CHECK(signal(r1) == .25f && signal(r2) == 0);
+    r2.setNonRealtime(true);
+    CHECK(signal(r2) == .25f);
+    r2.setNonRealtime(false);
+    change(r2, "mixGroup", 2);
+    CHECK(signal(r2) == .25f);
+    change(r2, "channelMute", 1);
+    CHECK(signal(r2) == 0);
+    auto& mutedBus = processor.mixBus->group(2);
+    mutedBus.aggregate(mutedBus.masterTick.load(), 7200);
+    auto& mutedRole = mutedBus.roleData(TrackRole::RiffGuitar1);
+    CHECK(mutedRole.count == 1 && mutedRole.env == 0);
+    change(r2, "channelMute", 0);
+    CHECK(signal(r2) == .25f);
+    mutedBus.aggregate(mutedBus.masterTick.load(), 7200);
+    CHECK(mutedRole.env > 0);
+    change(r1, "mixGroup", 2);
+    signal(r1);
+    CHECK(!group.soloUnit.load());
+    {
+        auto temp = std::make_unique<HeavyMixMasterProcessor>();
+        group.soloUnit = temp.get();
+        group.deltaUnit = temp.get();
+    }
+    CHECK(!group.soloUnit.load() && !group.deltaUnit.load());
+    change(r1, "mixGroup", 1);
+    change(r2, "mixGroup", 1);
+    {
+        auto view = std::make_unique<Studio>(processor);
+        view->setBounds(0, 0, 788, 672);
+        for (int language : {0, 1})
+        {
+            processor.mixBus->uiLanguage = language;
+            for (int index : Studio::pages)
+            {
+                view->open(index);
+                view->tick();
+                auto frame = view->createComponentSnapshot(view->getLocalBounds(), true, 1.f);
+                CHECK(frame.isValid() && frame.getWidth() == 788);
+                for (auto* child : view->getChildren())
+                    if (child->isVisible())
+                        CHECK(view->getLocalBounds().contains(child->getBounds()));
+            }
+        }
+        CHECK(view->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)) && !view->isVisible());
+    }
     std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
     CHECK(editor && editor->getWidth() > 0 && editor->getHeight() > 0);
 }
