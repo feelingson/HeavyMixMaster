@@ -1,4 +1,5 @@
 #pragma once
+#include "StudioDSP.h"
 #include <array>
 #include <cmath>
 #include <iomanip>
@@ -13,7 +14,7 @@
 // data in that instance's host state. Never identify duplicate tracks by role.
 namespace scenes
 {
-constexpr size_t parameterCount = 66;
+constexpr size_t parameterCount = 66 + studio::count;
 struct Part
 {
     std::string capture;
@@ -35,7 +36,7 @@ struct Part
             return {};
         std::ostringstream stream;
         stream.imbue(std::locale::classic());
-        stream << "HMM2 " << capture << " " << group << " " << role << " " << members << " " << index
+        stream << "HMM5 " << capture << " " << group << " " << role << " " << members << " " << index
                << std::setprecision(9);
         for (float x : values)
             stream << " " << x;
@@ -50,9 +51,20 @@ struct Part
         Part p;
         std::string schema;
         if (!(input >> schema >> p.capture >> p.group >> p.role >> p.members >> p.index) ||
-            (schema != "HMM1" && schema != "HMM2") || (schema == "HMM1" && p.role > 12))
+            (schema != "HMM1" && schema != "HMM2" && schema != "HMM3" && schema != "HMM4" && schema != "HMM5") ||
+            (schema == "HMM1" && p.role > 12))
             return {};
-        for (size_t j = 0; j < (schema == "HMM1" ? 52 : parameterCount); ++j)
+        for (size_t i = 0; i < studio::count; ++i)
+        {
+            auto s = studio::specs[i];
+            p.values[66 + i] = (s.init - s.lo) / (s.hi - s.lo);
+        }
+        for (size_t j = 0; j < (schema == "HMM1"   ? 52
+                                : schema == "HMM2" ? 66
+                                : schema == "HMM3" ? 69
+                                : schema == "HMM4" ? 81
+                                                   : parameterCount);
+             ++j)
             if (!(input >> p.values[j]))
                 return {};
         input >> std::ws;

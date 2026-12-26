@@ -57,6 +57,36 @@ class HeavyMixMasterProcessor : public juce::AudioProcessor
 
     std::atomic<int> auditionEngine{0};
     std::atomic<bool> duplicate{false};
+    float gate = 1;
+    void gateOutput(juce::AudioBuffer<float>& b, bool silent) noexcept
+    {
+        float target = silent ? 0.f : 1.f;
+        if (gate == target)
+        {
+            if (silent)
+                b.clear();
+            return;
+        }
+        float step = float(1. / (.004 * currentSampleRate));
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            gate += std::clamp(target - gate, -step, step);
+            for (int c = 0; c < b.getNumChannels(); ++c)
+                b.getWritePointer(c)[i] *= gate;
+        }
+    }
+    TrackProperties hostTrack;
+    void updateTrackProperties(const TrackProperties& props) override { hostTrack = props; }
+    std::atomic<float> cpu{0};
+    friend class Studio;
+    std::atomic<float> previewTrim{0}, previewBase{0}, previewEQ{0};
+    std::atomic<float> drivePreview{-1}, driveBase{0};
+    std::atomic<int> listenMode{0};
+    std::atomic<unsigned> framesSeen{0};
+    juce::String channelId = juce::Uuid().toString();
+    std::array<std::atomic<float>, 16> correction{};
+    studio::Chain chain;
+    float value(const char* id) { return apvts.getRawParameterValue(id)->load(); }
     Calibration calibration;
     diagnostic::Display metrics, refMetrics;
     std::atomic<bool> refMeasured{false};

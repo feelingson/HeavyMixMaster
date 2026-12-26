@@ -11,7 +11,32 @@ struct ReferenceReader
     diagnostic::Values metrics{};
     std::array<float, kNumBands> curve{};
     std::atomic<int> state{0}; // 0 running, 1 complete, -1 invalid, -2 cancelled
-    void read(const juce::File& file)
+    void batch(juce::Array<juce::File> files, double offset, double duration)
+    {
+        if (files.isEmpty() || files.size() > 8)
+        {
+            state = -1;
+            return;
+        }
+        for (auto file : files)
+        {
+            if (state == -2)
+                return;
+            ReferenceReader one;
+            one.read(file, offset, duration, state);
+            if (one.state != 1)
+            {
+                state = -1;
+                return;
+            }
+            for (size_t b = 0; b < curve.size(); ++b)
+                curve[b] += one.curve[b] / files.size();
+            for (size_t b = 0; b < metrics.size(); ++b)
+                metrics[b] += one.metrics[b] / files.size();
+        }
+        state = 1;
+    }
+    void read(const juce::File& file, double offset, double duration, std::atomic<int>& cancel)
     {
         juce::AudioFormatManager formats;
         formats.registerBasicFormats();
@@ -31,10 +56,11 @@ struct ReferenceReader
         juce::AudioBuffer<float> audio(2, 4096);
         std::array<double, kNumBands> sum{};
         int count = 0;
-        const auto limit = std::min<juce::int64>(reader->lengthInSamples, juce::int64(reader->sampleRate * 300));
-        for (juce::int64 start = 0; start < limit; start += 4096)
+        const auto begin = juce::int64(offset * reader->sampleRate);
+        const auto limit = std::min(reader->lengthInSamples, begin + juce::int64(duration * reader->sampleRate));
+        for (juce::int64 start = begin; start < limit; start += 4096)
         {
-            if (state == -2)
+            if (cancel == -2)
                 return;
             const int n = int(std::min<juce::int64>(4096, limit - start));
             if (!reader->read(&audio, 0, n, start, true, true))

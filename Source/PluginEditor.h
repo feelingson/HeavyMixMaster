@@ -3,6 +3,7 @@
 #include "HeavyLookAndFeel.h"
 #include "ReferenceReader.h"
 #include "Workbench.h"
+#include "Studio.h"
 #include <memory>
 
 class HeavyMixMasterEditor : public juce::AudioProcessorEditor, private juce::Timer
@@ -50,6 +51,8 @@ class HeavyMixMasterEditor : public juce::AudioProcessorEditor, private juce::Ti
     ContentView contentView;
     juce::TextButton showTools{"TOOLS"};
     Workbench panel;
+    Studio studioView;
+    juce::TextButton studioBtn{"STUDIO"};
     juce::TextButton engineBtn{"METAL ENGINE"}, hearCut{"Hold: resonance delta"}, hearAdded{"Hold: harmonics"};
     struct EnginePanel : juce::GroupComponent
     {

@@ -1,4 +1,4 @@
-# 66 параметров HeavyMixMaster 1.6.1
+# 82 параметров HeavyMixMaster 2.0.0
 
 [Главная](../README.md) · [Применение по ролям](../USER_MANUAL.md)
 
@@ -76,3 +76,25 @@
 | 66 | `roomSpace` | Room Space | 0 … 1 | 0 |
 
 Параметры 53–66 определены в [Engine.h](../Source/Engine.h). Обе кнопки прослушивания работают только при удержании.
+
+
+
+
+## Studio
+
+- `focusHz` Band Hz · 45 … 8000, по умолчанию 4000
+- `focusGain` Band dB · -4 … 4, по умолчанию 0
+- `refAmount` Match % · 0 … 100, по умолчанию 0
+- `resGuard` Resonance · 0 … 1, по умолчанию 0
+- `toneOn` EQ · 0 … 1, по умолчанию 1
+- `widthOn` Width · 0 … 1, по умолчанию 1
+- `monoOn` Mono Bass · 0 … 1, по умолчанию 1
+- `multi` Multiband · 0 … 1, по умолчанию 0
+- `glueOn` Glue · 0 … 1, по умолчанию 1
+- `satMix` Saturation · 0 … 1, по умолчанию 0
+- `clipOn` Clip · 0 … 1, по умолчанию 1
+- `character` Character · 0 … 5, по умолчанию 1
+- `targetLU` Target LUFS · -24 … -6, по умолчанию -12
+- `maxGR` GR budget · 0 … 8, по умолчанию 3
+- `safeHits` Protect · 0 … 1, по умолчанию 1
+- `channelMute` Channel Mute · 0 … 1, по умолчанию 0

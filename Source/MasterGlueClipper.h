@@ -6,6 +6,9 @@
 class MasterGlueClipper
 {
   public:
+    bool glue = true, clip = true;
+    float saturation = 0;
+    int style = 1;
     void prepare(double newSampleRate)
     {
         setSampleRate(newSampleRate);
@@ -32,7 +35,7 @@ class MasterGlueClipper
 
     void processStereo(float* left, float* right, int numSamples, float punchAmount, float ceilingDb) noexcept
     {
-        if (punchAmount <= 0.001f)
+        if (punchAmount <= 0.001f && saturation <= 0)
         {
             reset();
             return;
@@ -42,7 +45,7 @@ class MasterGlueClipper
         const float ratio = 2.8f;
         const float driveGain = std::pow(10.0f, (punchAmount * 6.0f) / 20.0f);
         const float ceilingLin = std::pow(10.0f, std::clamp(ceilingDb, -6.0f, -0.05f) / 20.0f);
-        const float wetMix = std::clamp(punchAmount * 10.0f, 0.0f, 1.0f);
+        const float wetMix = saturation > 0 ? 1.f : std::clamp(punchAmount * 10.0f, 0.0f, 1.0f);
 
         const float kneeStart = ceilingLin * 0.72f;
         const float kneeSpan = ceilingLin - kneeStart;
@@ -70,7 +73,7 @@ class MasterGlueClipper
 
             const float envDb = 20.0f * std::log10(std::max(1.0e-5f, env));
             float grDb = 0.0f;
-            if (envDb > threshDb)
+            if (glue && envDb > threshDb)
                 grDb = (threshDb - envDb) * (1.0f - 1.0f / ratio);
 
             maxGrDb = std::min(maxGrDb, grDb);
@@ -79,12 +82,36 @@ class MasterGlueClipper
             grDb *= 1 - .8f * onset;
             const float compGain = std::pow(10.0f, (grDb * 0.65f) / 20.0f) * driveGain;
 
-            const float wetL = softClip(inL * compGain) * (1 - onset * .45f) + inL * (onset * .45f);
+            auto shape = [&](float x)
+            {
+                float y = glue ? x * compGain : x;
+                if (saturation > 0)
+                {
+                    float d = style == 2 ? 3.f : style == 0 ? .7f : 1.55f;
+                    float bias = style == 3 ? .18f : 0.f;
+                    float sat = (std::tanh(d * y + bias) - std::tanh(bias)) / d;
+                    y += saturation * (sat - y);
+                }
+                if (!clip)
+                    return y;
+                if (style == 4)
+                    return std::clamp(y, -ceilingLin, ceilingLin);
+                if (style == 5)
+                    return ceilingLin * std::tanh(y / ceilingLin);
+                if (style == 0)
+                    return softClip(y * .96f) / .96f;
+                if (style == 2)
+                    return softClip(y * 1.35f) / 1.16f;
+                if (style == 3)
+                    return softClip(y + .06f * y * y / (1 + std::abs(y)));
+                return softClip(y);
+            };
+            const float wetL = shape(inL) * (1 - onset * .45f) + inL * (onset * .45f);
             left[i] = inL + wetMix * (wetL - inL);
 
             if (right != nullptr)
             {
-                const float wetR = softClip(inR * compGain) * (1 - onset * .45f) + inR * (onset * .45f);
+                const float wetR = shape(inR) * (1 - onset * .45f) + inR * (onset * .45f);
                 right[i] = inR + wetMix * (wetR - inR);
             }
         }

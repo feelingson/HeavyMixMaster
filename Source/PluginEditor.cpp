@@ -19,7 +19,7 @@ inline juce::File getUserPresetsFolder()
 } // namespace
 
 HeavyMixMasterEditor::HeavyMixMasterEditor(HeavyMixMasterProcessor& p)
-    : AudioProcessorEditor(&p), processorRef(p), contentView(*this), panel(p)
+    : AudioProcessorEditor(&p), processorRef(p), contentView(*this), panel(p), studioView(p)
 {
     setLookAndFeel(&lookAndFeel);
     contentView.setLookAndFeel(&lookAndFeel);
@@ -62,7 +62,7 @@ HeavyMixMasterEditor::HeavyMixMasterEditor(HeavyMixMasterProcessor& p)
     zoomBtn.onClick = [this]
     {
         const int cur = processorRef.mixBus->uiZoomIdx.load(std::memory_order_relaxed);
-        const int next = (cur + 1) % 3;
+        const int next = (cur + 1) % 5;
         processorRef.mixBus->uiZoomIdx.store(next, std::memory_order_relaxed);
         applyZoom();
     };
@@ -213,7 +213,17 @@ HeavyMixMasterEditor::HeavyMixMasterEditor(HeavyMixMasterProcessor& p)
     contentView.addAndMakeVisible(showTools);
     contentView.addChildComponent(panel);
     panel.setBounds(16, 60, 788, 672);
-    showTools.setBounds(268, 65, 90, 19);
+    showTools.setBounds(240, 65, 84, 20);
+    contentView.addAndMakeVisible(studioBtn);
+    contentView.addChildComponent(studioView);
+    studioView.setBounds(16, 60, 788, 672);
+    studioBtn.setBounds(330, 65, 90, 20);
+    studioBtn.onClick = [this] { studioView.open(5); };
+    studioView.load = [this]
+    {
+        if (!refJob)
+            loadReference();
+    };
     showTools.onClick = [this] { panel.open(0); };
     panel.browse = [this]
     {
@@ -336,13 +346,13 @@ void HeavyMixMasterEditor::openLoadPresetDialog()
 
 void HeavyMixMasterEditor::applyZoom()
 {
-    const int idx = std::clamp(processorRef.mixBus->uiZoomIdx.load(std::memory_order_relaxed), 0, 2);
+    const int idx = std::clamp(processorRef.mixBus->uiZoomIdx.load(std::memory_order_relaxed), 0, 4);
     if (idx == lastZoomIdx)
         return;
     lastZoomIdx = idx;
 
-    static constexpr std::array<float, 3> kScales = {0.85f, 1.00f, 1.20f};
-    static constexpr std::array<const char*, 3> kLabels = {"85%", "100%", "120%"};
+    static constexpr std::array<float, 5> kScales = {0.85f, 1.00f, 1.20f, 1.5f, 2.f};
+    static constexpr std::array<const char*, 5> kLabels = {"85%", "100%", "120%", "150%", "200%"};
 
     const float scale = kScales[static_cast<size_t>(idx)];
     zoomBtn.setButtonText(kLabels[static_cast<size_t>(idx)]);
@@ -435,6 +445,7 @@ void HeavyMixMasterEditor::updateVisibility()
     engineBtn.setVisible(!isMaster);
     engineBtn.setToggleState(false, juce::dontSendNotification);
     updateEngine();
+    studioBtn.setVisible(isMaster);
     showTools.setVisible(isMaster);
     if (!isMaster)
         panel.dismiss();
@@ -503,6 +514,7 @@ void HeavyMixMasterEditor::timerCallback()
 
     applyZoom();
     updateLocalization();
+    studioView.tick();
     updateTools();
     if (panel.isVisible())
         panel.repaint();
@@ -535,7 +547,7 @@ void HeavyMixMasterEditor::paintContent(juce::Graphics& g)
     g.drawText("HEAVY MIX MASTER", 28, 12, 174, 20, juce::Justification::left);
     g.setColour(juce::Colour(0xff8a92a0));
     g.setFont(juce::FontOptions(10.0f));
-    g.drawText("v1.6.1  |  METAL MIXING SUITE", 28, 31, 174, 14, juce::Justification::left);
+    g.drawText("v2.0.0  |  METAL MIXING SUITE", 28, 31, 174, 14, juce::Justification::left);
 
     auto drawCard = [&g](juce::Rectangle<float> r, const juce::String& title)
     {
@@ -1076,14 +1088,18 @@ void HeavyMixMasterEditor::badgeClick(const juce::MouseEvent& event)
 void HeavyMixMasterEditor::loadReference()
 {
     fileChooser = std::make_unique<juce::FileChooser>("Reference", juce::File{}, "*.wav;*.aif;*.aiff;*.flac");
-    fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+    fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles |
+                                 juce::FileBrowserComponent::canSelectMultipleItems,
                              [this](const juce::FileChooser& fc)
                              {
-                                 const auto file = fc.getResult();
-                                 if (!file.existsAsFile())
+                                 auto files = fc.getResults();
+                                 if (files.isEmpty())
                                      return;
+                                 double off = studioView.isVisible() ? studioView.start.getValue() : 0,
+                                        duration = studioView.isVisible() ? studioView.length.getValue() : 300;
                                  refJob = std::make_shared<ReferenceReader>();
-                                 workers.addJob([job = refJob, file] { job->read(file); });
+                                 workers.addJob([job = refJob, files, off, duration]
+                                                { job->batch(files, off, duration); });
                              });
 }
 
