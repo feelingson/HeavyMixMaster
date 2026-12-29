@@ -18,7 +18,7 @@ concurrency:
 jobs:
   universal:
     name: Universal AU · tests · auval
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
 
     defaults:
