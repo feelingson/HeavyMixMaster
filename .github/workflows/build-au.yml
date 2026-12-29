@@ -99,7 +99,15 @@ jobs:
           lipo "$binary" -verify_arch arm64 x86_64
           codesign --verify --strict --verbose=2 "$plugin"
 
-          for attempt in {1..10}; do
+          plutil -p "$plugin/Contents/Info.plist"
+          # The hosted VM may start its registrar before the bundle is fully extracted.
+          touch "$plugin" "$folder"
+          killall -u "$USER" AudioComponentRegistrar || true
+          for attempt in {1..30}; do
+            if [[ "$attempt" == 12 ]]; then
+              touch "$folder"
+              killall -u "$USER" -9 AudioComponentRegistrar || true
+            fi
             auval -a > "$RUNNER_TEMP/available.txt" || true
             if grep -E 'aufx[[:space:]]+HvMx[[:space:]]+HvAu' "$RUNNER_TEMP/available.txt"; then
               break
@@ -120,6 +128,7 @@ jobs:
           if-no-files-found: error
 
       - name: Interface previews
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: HeavyMixMaster-Interface
@@ -135,5 +144,6 @@ jobs:
             build/Testing/Temporary/LastTest.log
             ${{ runner.temp }}/ctest.xml
             ${{ runner.temp }}/auval.log
+            ${{ runner.temp }}/available.txt
           if-no-files-found: warn
           retention-days: 7
