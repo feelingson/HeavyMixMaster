@@ -1,12 +1,12 @@
 #pragma once
-#include "PluginProcessor.h"
+#include "InterfaceText.h"
 
 class Workbench final : public juce::Component
 {
     HeavyMixMasterProcessor& p;
     using S = juce::String;
     using C = juce::Colour;
-    std::array<juce::TextButton, 4> tabs, write;
+    std::array<juce::TextButton, 4> write;
     S feedback;
     int confirm = -1, last = -1;
     S letter(size_t i) const { return S::charToString(int('A' + i)); }
@@ -49,15 +49,10 @@ class Workbench final : public juce::Component
     }
 
   public:
+    int selectedPage() const { return page; }
     std::function<void()> browse;
     explicit Workbench(HeavyMixMasterProcessor& proc) : p(proc)
     {
-        for (size_t i = 0; i < tabs.size(); ++i)
-        {
-            addAndMakeVisible(tabs[i]);
-            tabs[i].setBounds(18 + int(i) * 176, 15, 168, 31);
-            tabs[i].onClick = [this, i] { open(int(i)); };
-        }
         for (size_t i = 0; i < 4; ++i)
         {
             addChildComponent(write[i]);
@@ -65,7 +60,7 @@ class Workbench final : public juce::Component
             write[i].onClick = [this, i] { scene(i, true); };
         }
         addAndMakeVisible(close);
-        close.setBounds(734, 15, 36, 31);
+        close.setBounds(666, 14, 104, 30);
         close.onClick = [this] { dismiss(); };
         for (size_t i = 0; i < actions.size(); ++i)
         {
@@ -136,18 +131,14 @@ class Workbench final : public juce::Component
         if (!isVisible())
             return;
         const bool ok = p.proposalValid();
-        tabs[3].setButtonText(t("Snapshots", "Снимки"));
+
         for (size_t j = 0; j < 4; ++j)
         {
             write[j].setVisible(page == 3);
             write[j].setButtonText((confirm == int(j) ? t("Replace ", "Заменить ") : t("Store ", "Сохранить ")) +
                                    letter(j));
         }
-        tabs[0].setButtonText(t("Mix Health", "Проверка микса"));
-        tabs[1].setButtonText(t("Calibrate", "Калибровка"));
-        tabs[2].setButtonText(t("Reference", "Референс"));
-        for (size_t i = 0; i < tabs.size(); ++i)
-            tabs[i].setToggleState(int(i) == page, juce::dontSendNotification);
+        close.setButtonText(t("Home", "Главная"));
         for (size_t i = 0; i < locks.size(); ++i)
         {
             auto& b = locks[i];
@@ -158,7 +149,7 @@ class Workbench final : public juce::Component
         }
         std::array<S, 4> labels{};
         if (page == 0)
-            labels = {t("Clear Hub B/D", "Сброс B/D группы"), t("Reset meters", "Сброс измерений"), "", ""};
+            labels = {t("Clear Hub B/D", "Снять обход и вырез"), t("Reset meters", "Сброс измерений"), "", ""};
         if (page == 1)
             labels = {t("Measure 5 s", "Замер 5 с"), t("Apply", "Применить"), t("Undo", "Вернуть"),
                       p.comparing ? t("End comparison", "Конец сравнения") : t("Compare", "Сравнить")};
@@ -194,6 +185,11 @@ class Workbench final : public juce::Component
             g.drawFittedText(value, x, y, w, 26, juce::Justification::centredLeft, 1);
         };
         const C blue(0xff63c7fa), amber(0xffffae56), muted(0xffa4afbd), green(0xff75d8aa);
+        int active = 10 + page;
+        g.setColour(C(0xff202b39));
+        g.fillRect(0, 0, 788, 58);
+        text(20, 5, 630, hmmui::sections[active].get(ru()), C(0xffffaf82), 19);
+        text(20, 28, 633, hmmui::intro[active].get(ru()), C(0xffbfd1df), 13);
         auto& b = bus();
         if (page == 3)
         {
@@ -217,15 +213,14 @@ class Workbench final : public juce::Component
             text(26, 398, 733, feedback, amber, 16);
             text(26, 458, 737,
                  t("Track roles, group, Delta and bypass are preserved.",
-                   "Роли, группа, Delta и байпас остаются без изменений."),
+                   "Роли, группа, вырез и обход остаются без изменений."),
                  muted);
             text(26, 490, 737,
                  t("Stop playback before changing latency. Disable automation write.",
                    "Остановите воспроизведение при смене задержки. Отключите запись автоматизации."),
                  muted);
             text(26, 522, 737,
-                 t("Save the DAW project to keep all four snapshots.",
-                   "Сохраните проект DAW, чтобы сохранить все четыре снимка."),
+                 t("Save the DAW project to keep all four snapshots.", "Сохраните проект, чтобы не потерять снимки."),
                  muted);
             return;
         }
@@ -256,7 +251,7 @@ class Workbench final : public juce::Component
                     {
                         if (names.isNotEmpty())
                             names += "  ";
-                        names += roleNames[i];
+                        names += hmmui::badge(i, ru());
                     }
                 }
                 return names;
@@ -264,31 +259,31 @@ class Workbench final : public juce::Component
             S missing;
             for (auto role : {TrackRole::Bass, TrackRole::RiffGuitar1, TrackRole::RiffGuitar2})
                 if (!b.roleData(role).active)
-                    missing += S(roleNames[size_t(role)]) + " ";
+                    missing += hmmui::badge(size_t(role), ru()) + " ";
             if (!b.roleData(TrackRole::Kick).active && !b.roleData(TrackRole::FullDrums).active)
-                missing += "KICK / DRUMS";
+                missing += t("KICK / DRUMS", "БОЧКА / УДАРНЫЕ");
             const bool clash = b.duplicates > 0 || !b.owner.load() || b.overflow > 0;
             row(t("Master / capacity", "Мастер / слоты"),
                 !b.owner.load()    ? t("No master", "Нет мастера")
                 : b.duplicates > 0 ? t("Duplicate master", "Два мастера")
                 : b.overflow > 0   ? t("Group full", "Группа заполнена")
-                                   : "OK",
+                                   : t("OK", "В норме"),
                 clash);
-            row(t("Absent roles (optional)", "Отсутствуют (справочно)"), missing.isEmpty() ? "OK" : missing,
-                missing.isNotEmpty());
+            row(t("Absent roles (optional)", "Отсутствуют (справочно)"),
+                missing.isEmpty() ? t("OK", "В норме") : missing, missing.isNotEmpty());
             for (int flag : {4, 2, 1})
             {
                 S value = list(flag);
                 if (flag == 1 && b.globalBypass)
-                    value += "  HUB";
-                row(flag == 4   ? t("Peak >= 0 dBFS / 2 s", "Пик >= 0 dBFS / 2 с")
-                    : flag == 2 ? "Delta"
-                                : "Bypass",
-                    value.isEmpty() ? "OK" : value, value.isNotEmpty());
+                    value += t("  HUB", "  МАСТЕР");
+                row(flag == 4   ? t("Peak >= 0 dBFS / 2 s", "Пик от 0 дБ за 2 с")
+                    : flag == 2 ? t("Delta", "Вырез")
+                                : t("Bypass", "Обход"),
+                    value.isEmpty() ? t("OK", "В норме") : value, value.isNotEmpty());
             }
             float gr = std::min(b.roleData(TrackRole::RiffGuitar1).duckGrDb.load(),
                                 b.roleData(TrackRole::RiffGuitar2).duckGrDb.load());
-            row(t("Guitar cut", "Срез гитар"), S(gr, 1) + " dB", gr < -6);
+            row(t("Guitar cut", "Срез гитар"), S(gr, 1) + t(" dB", " дБ"), gr < -6);
             float overlap = 0;
             for (size_t j = 0; j < 4; ++j)
                 overlap = std::max(overlap, std::sqrt(b.bandsFor(TrackRole::Bass)[j].load() *
@@ -298,7 +293,8 @@ class Workbench final : public juce::Component
             float phase = p.masterPhaseFull, lo = p.masterPhaseLow;
             row(t("Phase   full / low", "Фаза   микс / низ"), S(phase, 2) + "  /  " + S(lo, 2), phase < 0 || lo < 0);
             float lim = p.masterLimiterGrDb, tp = p.masterTruePeakDb;
-            row(t("Limiter GR / peak", "Лимитер / пик"), S(lim, 1) + " dB   /   " + S(tp, 2) + " dBTP",
+            row(t("Limiter GR / peak", "Лимитер / пик"),
+                S(lim, 1) + t(" dB   /   ", " дБ   /   ") + S(tp, 2) + " dBTP",
                 lim < -5 || tp > p.apvts.getRawParameterValue("masterCeiling")->load() + .1f);
             text(26, 560, 736,
                  t("Clear only removes temporary Hub commands. Local controls stay unchanged.",
@@ -307,11 +303,14 @@ class Workbench final : public juce::Component
         }
         else if (page == 1)
         {
+            const char* calNames[] = {"Чувствительность, дБ", "Расчистка конфликтов", "Ударные",     "Бас",
+                                      "Ритм-гитара 1",        "Ритм-гитара 2",        "Соло-гитара", "Вокал",
+                                      "Синтезатор и эффекты"};
             auto& cal = p.calibration;
             const bool ok = p.previewReady && cal.state == Calibration::ready;
             text(25, 63, 730,
-                 t("Signal ", "Сигнал ") + S(cal.validMs.load() * .001, 1) + " s   /   " + S(cal.percent.load()) +
-                     "%   " +
+                 t("Signal ", "Сигнал ") + S(cal.validMs.load() * .001, 1) + t(" s   /   ", " с   /   ") +
+                     S(cal.percent.load()) + "%   " +
                      (cal.state == Calibration::noSignal
                           ? t("Insufficient signal or context changed", "Мало сигнала или изменился проект")
                       : p.comparing ? t("Comparing", "Сравнение")
@@ -325,7 +324,7 @@ class Workbench final : public juce::Component
             for (size_t i = 0; i < 9; ++i)
             {
                 const int y = 150 + 44 * int(i);
-                text(32, y, 281, p.apvts.getParameter(p.calIds[i])->getName(64));
+                text(32, y, 281, ru() ? S::fromUTF8(calNames[i]) : p.apvts.getParameter(p.calIds[i])->getName(64));
                 text(320, y, 137, S(ok ? p.before[i] : p.apvts.getRawParameterValue(p.calIds[i])->load(), 2));
                 text(476, y, 130, ok && Calibration::hasValue(i, p.after[i]) ? S(p.after[i], 2) : "--",
                      p.locked[i] ? muted : green);
@@ -333,7 +332,7 @@ class Workbench final : public juce::Component
             S live;
             for (size_t i = 1; i < kNumRoles; ++i)
                 if (cal.live.load() & (1 << i))
-                    live += S(roleNames[i]) + "  ";
+                    live += hmmui::badge(i, ru()) + "  ";
             text(26, 550, 735, live, blue);
             text(26, 580, 735,
                  t("Compare changes host parameters temporarily. Turn off automation write first.",
@@ -351,14 +350,14 @@ class Workbench final : public juce::Component
             text(329, 108, 130, t("Mix", "Микс"), muted);
             text(462, 108, 150, t("Reference", "Референс"), muted);
             text(619, 108, 120, t("Difference", "Разница"), muted);
-            const S labels[] = {"Integrated LUFS",
-                                "True Peak (dBTP)",
+            const S labels[] = {t("Integrated LUFS", "Громкость за весь замер, LUFS"),
+                                t("True Peak (dBTP)", "Истинный пик, дБТП"),
                                 t("Peak / RMS (dB)", "Пик / RMS (дБ)"),
                                 t("Dynamics P90-P10 (dB)", "Динамика P90-P10 (дБ)"),
                                 t("Energy <150 Hz (%)", "Энергия <150 Гц (%)"),
-                                "Side <150 Hz (%)",
-                                "Side 150 Hz - 3 kHz (%)",
-                                "Side >3 kHz (%)"};
+                                t("Side <150 Hz (%)", "Боковой сигнал до 150 Гц (%)"),
+                                t("Side 150 Hz - 3 kHz (%)", "Боковой сигнал 150 Гц – 3 кГц (%)"),
+                                t("Side >3 kHz (%)", "Боковой сигнал от 3 кГц (%)")};
             for (size_t i = 0; i < m.size(); ++i)
             {
                 int y = 150 + int(i) * 44;
@@ -368,7 +367,8 @@ class Workbench final : public juce::Component
                 text(619, y, 117, valid ? S(m[i] - r[i], 1) : "--", green);
             }
             text(30, 510, 720,
-                 t("Tonal overlay is available in Tonal Balance.", "Спектральный коридор доступен в Tonal Balance."),
+                 t("Tonal overlay is available in Tonal Balance.",
+                   "Сравнение спектров доступно на странице «Подбор звучания»."),
                  muted);
             text(26, 560, 735,
                  t("Measure comparable sections. Reset before transport starts.",

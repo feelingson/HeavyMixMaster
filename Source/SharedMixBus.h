@@ -443,7 +443,7 @@ struct MixGroupBus
 struct SharedMixBus
 {
     std::array<MixGroupBus, kNumGroups> groups{};
-    std::atomic<int> uiLanguage{0}; // 0 = EN, 1 = RU
+    std::atomic<int> uiLanguage{1}; // 0 = EN, 1 = RU
     std::atomic<int> uiZoomIdx{1};  // 0 = 85%, 1 = 100%, 2 = 120%
 
     MixGroupBus& group(int idx) noexcept

@@ -56,6 +56,7 @@ jobs:
       - name: Test DSP, processor, presets and snapshots
         run: |
           set -euo pipefail
+          export HMM_UI_DIR="$RUNNER_TEMP/interface"
           ctest --test-dir build -C Release --output-on-failure --no-tests=error --timeout 180 \
             --output-junit "$RUNNER_TEMP/ctest.xml"
           python3 - "$RUNNER_TEMP/ctest.xml" <<'PYTHON'
@@ -117,6 +118,13 @@ jobs:
           path: dist/${{ env.PACKAGE }}
           archive: false
           if-no-files-found: error
+
+      - name: Interface previews
+        uses: actions/upload-artifact@v7
+        with:
+          name: HeavyMixMaster-Interface
+          path: ${{ runner.temp }}/interface/*.png
+          retention-days: 7
 
       - name: Collect failure logs
         if: failure()

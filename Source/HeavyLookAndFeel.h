@@ -26,6 +26,25 @@ class HeavyLookAndFeel : public juce::LookAndFeel_V4
         setColour(juce::TextButton::textColourOnId, juce::Colours::white);
     }
 
+    void drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour& base, bool hover,
+                              bool down) override
+    {
+        auto box = b.getLocalBounds().toFloat().reduced(.6f);
+        g.setColour((down    ? base.darker(.1f)
+                     : hover ? base.brighter(.16f)
+                             : base)
+                        .withMultipliedAlpha(b.isEnabled() ? 1.f : .46f));
+        g.fillRoundedRectangle(box, 5);
+        g.setColour(juce::Colour(b.hasKeyboardFocus(false) ? 0xffffb079 : hover ? 0xff7689a1 : 0xff414d60));
+        g.drawRoundedRectangle(box, 5, 1);
+    }
+    void drawButtonText(juce::Graphics& g, juce::TextButton& b, bool, bool) override
+    {
+        g.setColour(juce::Colour(b.isEnabled() ? 0xffeff5fb : 0xff8595a8));
+        g.setFont(juce::FontOptions(b.getHeight() < 24 ? 11.f : 13.f, juce::Font::bold));
+        g.drawFittedText(b.getButtonText(), b.getLocalBounds().reduced(3, 0), juce::Justification::centred, 1);
+    }
+    juce::Font getComboBoxFont(juce::ComboBox&) override { return juce::Font(juce::FontOptions(13.f)); }
     void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height, float sliderPos, float, float,
                           const juce::Slider::SliderStyle, juce::Slider& slider) override
     {
@@ -73,8 +92,8 @@ class HeavyLookAndFeel : public juce::LookAndFeel_V4
 
         g.setColour(isOn ? juce::Colours::white : juce::Colour(0xffb5bcc7));
         g.setFont(juce::FontOptions(11.0f, isOn ? juce::Font::bold : juce::Font::plain));
-        g.drawText(button.getButtonText(), static_cast<int>(bounds.getX() + 16.0f), static_cast<int>(bounds.getY()),
-                   static_cast<int>(bounds.getWidth() - 18.0f), static_cast<int>(bounds.getHeight()),
-                   juce::Justification::centredLeft, true);
+        g.drawFittedText(button.getButtonText(), static_cast<int>(bounds.getX() + 16.0f),
+                         static_cast<int>(bounds.getY()), static_cast<int>(bounds.getWidth() - 18.0f),
+                         static_cast<int>(bounds.getHeight()), juce::Justification::centredLeft, 1);
     }
 };

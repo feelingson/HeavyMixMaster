@@ -1,6 +1,6 @@
 #include "PluginProcessor.h"
 #include "ReferenceReader.h"
-#include "Studio.h"
+#include "PluginEditor.h"
 #include <cstdlib>
 #include <cstdio>
 #include <cmath>
@@ -29,6 +29,75 @@ static void checkParameter(HeavyMixMasterProcessor& unit, const char* id, float 
             std::exit(1);                                                                                            \
         }                                                                                                            \
     } while (false)
+
+struct InterfaceTests
+{
+    static void run(HeavyMixMasterEditor& e, HeavyMixMasterProcessor& u)
+    {
+        const auto render = [&](int role, int page, int language)
+        {
+            auto image = e.createComponentSnapshot(e.getLocalBounds());
+            CHECK(image.isValid() && image.getWidth() == e.getWidth());
+            auto dir = juce::SystemStats::getEnvironmentVariable("HMM_UI_DIR", {});
+            if (dir.isNotEmpty() && language == 1 && (role == 0 || role == 6 || role == 7))
+            {
+                auto folder = juce::File(dir);
+                CHECK(folder.createDirectory().wasOk());
+                auto file = folder.getChildFile(juce::String(role) + "-" + juce::String(page) + ".png");
+                juce::FileOutputStream stream(file);
+                CHECK(stream.openedOk());
+                CHECK(juce::PNGImageFormat().writeImageToStream(image, stream));
+            }
+        };
+        for (int role = 0; role < 14; ++role)
+        {
+            auto* param = u.apvts.getParameter("role");
+            param->setValueNotifyingHost(param->convertTo0to1(float(role)));
+            e.timerCallback();
+            std::vector<float> state;
+            for (auto* a : u.getParameters())
+                state.push_back(a->getValue());
+            for (int language : {0, 1})
+            {
+                u.mixBus->uiLanguage = language;
+                e.timerCallback();
+                CHECK(e.roleBox.getSelectedId() == role + 1);
+                CHECK(e.roleBox.getText() == hmmui::roles[role].get(language == 1));
+                CHECK(std::abs(e.outTrimSlider.getValueFromText("-2,5") + 2.5) < .001);
+                for (int page = 0; page < (role ? 2 : 14); ++page)
+                {
+                    e.navigate(page);
+                    e.timerCallback();
+                    CHECK(e.navigation.page == page);
+                    auto& box = static_cast<juce::Component&>(e.contentView);
+                    for (auto* c : box.getChildren())
+                        if (c->isVisible())
+                            CHECK(box.getLocalBounds().contains(c->getBounds()));
+                    for (auto* b : e.navigation.getChildren())
+                        if (b->isVisible())
+                        {
+                            CHECK(e.navigation.getLocalBounds().contains(b->getBounds()));
+                            for (auto* c : e.navigation.getChildren())
+                                if (b != c && c->isVisible())
+                                    CHECK(!b->getBounds().intersects(c->getBounds()));
+                        }
+                    render(role, page, language);
+                }
+                e.navigate(0);
+                size_t i = 0;
+                for (auto* a : u.getParameters())
+                    CHECK(a->getValue() == state[i++]);
+            }
+        }
+        int widths[] = {850, 1000, 1200, 1500, 2000};
+        for (int i = 0; i < 5; ++i)
+        {
+            u.mixBus->uiZoomIdx = i;
+            e.timerCallback();
+            CHECK(e.getWidth() == widths[i]);
+        }
+    }
+};
 
 int main()
 {
@@ -354,4 +423,5 @@ int main()
     }
     std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
     CHECK(editor && editor->getWidth() > 0 && editor->getHeight() > 0);
+    InterfaceTests::run(*static_cast<HeavyMixMasterEditor*>(editor.get()), processor);
 }

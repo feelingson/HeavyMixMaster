@@ -13,6 +13,7 @@ class HeavyMixMasterEditor : public juce::AudioProcessorEditor, private juce::Ti
     ~HeavyMixMasterEditor() override;
 
     void resized() override;
+    friend struct InterfaceTests;
 
   private:
     static constexpr int kBaseWidth = 820;
@@ -49,11 +50,140 @@ class HeavyMixMasterEditor : public juce::AudioProcessorEditor, private juce::Ti
     HeavyMixMasterProcessor& processorRef;
     HeavyLookAndFeel lookAndFeel;
     ContentView contentView;
-    juce::TextButton showTools{"TOOLS"};
+    struct Navigation : juce::Component
+    {
+        struct Item : juce::TextButton
+        {
+            int shortcut = 0;
+            void paintButton(juce::Graphics& g, bool hover, bool down) override
+            {
+                bool on = getToggleState();
+                auto rect = getLocalBounds().toFloat();
+                if (on || hover || down)
+                {
+                    g.setColour(juce::Colour(on ? 0xff313c48 : 0xff222c39));
+                    g.fillRoundedRectangle(rect, 6);
+                }
+                if (on)
+                {
+                    g.setColour(juce::Colour(0xffff935c));
+                    g.fillRoundedRectangle(1, 7, 3, rect.getHeight() - 14, 1.5);
+                }
+                g.setColour(juce::Colour(on ? 0xffffbc96 : hover ? 0xffffffff : 0xffc7d2df));
+                g.setFont(juce::FontOptions(14.f, on ? juce::Font::bold : juce::Font::plain));
+                g.drawFittedText(getButtonText(), 12, 0, shortcut ? 129 : 147, getHeight(),
+                                 juce::Justification::centredLeft, 1);
+                if (shortcut)
+                {
+                    g.setColour(juce::Colour(0xff9aaec3));
+                    g.setFont(juce::FontOptions(11.f));
+                    g.drawText(juce::String(shortcut), 139, 0, 18, getHeight(), juce::Justification::centred);
+                }
+            }
+        };
+        std::array<Item, 14> items;
+        bool ru = true, master = true;
+        int page = -1;
+        juce::String advice, groupInfo;
+        Navigation()
+        {
+            for (int i = 0; i < 14; ++i)
+            {
+                auto& b = items[i];
+                addAndMakeVisible(b);
+                int y = i == 9 ? 605 : i >= 10 ? 423 + 39 * (i - 10) : 86 + i * 34;
+                b.setBounds(9, y, 162, 32);
+                b.shortcut = (i >= 1 && i <= 9) ? i : 0;
+                b.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+            }
+        }
+        void sync(bool russian, TrackRole role, int index, int count, bool connected)
+        {
+            bool primary = role == TrackRole::MasterHub;
+            if (ru != russian || master != primary || page != index || items[0].getButtonText().isEmpty())
+            {
+                ru = russian;
+                master = primary;
+                page = index;
+                for (int i = 0; i < 14; ++i)
+                {
+                    auto& b = items[i];
+                    b.setVisible(master || i < 2);
+                    b.setToggleState(i == index, juce::dontSendNotification);
+                    auto name = master ? hmmui::sections[i].get(ru)
+                                       : hmmui::change(ru, i ? "Detailed controls" : "Track controls",
+                                                       i ? "Детальная настройка" : "Дорожка");
+                    b.setButtonText(name);
+                    b.setTitle(name);
+                    b.setTooltip(
+                        master ? hmmui::intro[i].get(ru)
+                               : hmmui::change(
+                                     ru, i ? "Shape tone and remove resonances" : "Adjust the selected instrument",
+                                     i ? "Управление тембром и резонансами" : "Настройки выбранного инструмента"));
+                }
+            }
+            auto info = primary ? hmmui::change(ru, "Tracks   ", "Дорожек   ") + juce::String(count)
+                                : hmmui::change(ru, connected ? "Master connected" : "No master",
+                                                connected ? "Мастер на связи" : "Нет мастера");
+            if (!primary)
+            {
+                advice = hmmui::change(ru, "Add a Master Hub to the output and select the same group.",
+                                       "Поставьте мастер на выход и выберите ту же группу.");
+                if (connected)
+                    advice =
+                        role == TrackRole::Bass
+                            ? hmmui::change(
+                                  ru, "For small speakers, open Detailed controls and adjust Bass Translation.",
+                                  "Для малых динамиков откройте «Детальная настройка» и подберите «Слышимость баса».")
+                            : hmmui::change(
+                                  ru, "Check the level in the mix. Double-click a slider to restore its default.",
+                                  "Проверьте уровень в миксе. Двойной щелчок по ползунку вернёт исходное значение.");
+            }
+            groupInfo = info;
+            repaint();
+        }
+        void paint(juce::Graphics& g) override
+        {
+            using namespace juce;
+            g.fillAll(Colour(0xff101720));
+            g.setColour(Colour(0xff283344));
+            g.fillRect(179, 0, 1, getHeight());
+            auto line = [&](String s, int y, float size, uint32 colour)
+            {
+                g.setColour(Colour(colour));
+                g.setFont(FontOptions(size, Font::bold));
+                g.drawFittedText(s, 18, y, 151, 20, Justification::centredLeft, 1);
+            };
+            line("HeavyMixMaster", 12, 18, 0xffffa271);
+            line("2.0.1    /    AU", 32, 11, 0xffa6b5c5);
+            line(hmmui::change(ru, master ? "MIX" : "CHANNEL", master ? "СВЕДЕНИЕ" : "КАНАЛ"), 60, 11, 0xff8babc3);
+            if (master)
+            {
+                line(hmmui::change(ru, "ANALYSIS", "АНАЛИЗ"), 396, 11, 0xff8babc3);
+                line(hmmui::change(ru, "INTERFACE", "ИНТЕРФЕЙС"), 580, 11, 0xff8babc3);
+            }
+            else
+            {
+                line(hmmui::change(ru, "TIP", "ПОДСКАЗКА"), 193, 11, 0xff8babc3);
+                g.setColour(Colour(0xffc4cedc));
+                g.setFont(FontOptions(14.f));
+                g.drawFittedText(advice, 18, 220, 145, 194, Justification::topLeft, 9, 1.f);
+            }
+            g.setColour(Colour(0xff2a3440));
+            g.fillRect(16, 665, 148, 1);
+            line(groupInfo, 683, 13, 0xff80d8ca);
+            line(hmmui::change(ru, "Esc    Main controls", "Esc    На главную"), 710, 12, 0xffa6b5c5);
+        }
+    } navigation;
+    juce::TooltipWindow tips{this, 500};
+    void navigate(int);
+    void updateNavigation();
+    bool keyPressed(const juce::KeyPress&) override;
+
     Workbench panel;
     Studio studioView;
-    juce::TextButton studioBtn{"STUDIO"};
-    juce::TextButton engineBtn{"METAL ENGINE"}, hearCut{"Hold: resonance delta"}, hearAdded{"Hold: harmonics"};
+
+    juce::TextButton hearCut{"Hold: resonance delta"}, hearAdded{"Hold: harmonics"};
     struct EnginePanel : juce::GroupComponent
     {
         void paint(juce::Graphics& g) override

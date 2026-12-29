@@ -1,5 +1,5 @@
 #pragma once
-#include "PluginProcessor.h"
+#include "InterfaceText.h"
 #include <map>
 
 class Studio final : public juce::Component
@@ -38,7 +38,11 @@ class Studio final : public juce::Component
     };
     Section sections[6];
     Str t(const char* en, const char* other) const { return Str::fromUTF8(ru ? other : en); }
-    static Str fmt(double v) { return Str(v, 1); }
+    Str fmt(double v) const
+    {
+        auto s = Str(v, 1);
+        return ru ? s.replaceCharacter('.', ',') : s;
+    }
     template <class Fn> void visit(Fn fn)
     {
         const juce::ScopedLock lock(p.editors->guard);
@@ -152,6 +156,8 @@ class Studio final : public juce::Component
     {
         auto& b = buttons[nb++];
         b.setButtonText(label);
+        b.setTitle(label);
+        b.setMouseCursor(juce::MouseCursor::PointingHandCursor);
         b.setBounds(x, y, w, 30);
         b.setVisible(true);
         b.setColour(juce::TextButton::buttonColourId, juce::Colour(on ? 0xffbf492a : 0xff303b4c));
@@ -172,15 +178,19 @@ class Studio final : public juce::Component
         s.setSliderStyle(juce::Slider::LinearHorizontal);
         s.setTextBoxStyle(juce::Slider::TextBoxRight, false, 67, 24);
         s.setNumDecimalPlacesToDisplay(1);
-        names[ns] = p.apvts.getParameter(id)->getName(30);
+        names[ns] = hmmui::param(id, ru);
         s.setTooltip(names[ns] + t(" · drag to adjust", " · перетащите для настройки"));
         s.onDragStart = [this, id] { dragValue = p.value(id); };
         s.onDragEnd = [this, id] { remember(id, dragValue, p.value(id)); };
         links[ns++] = std::make_unique<SliderLink>(p.apvts, id, s);
+        s.setTitle(names[ns - 1]);
+        hmmui::numbers(s, ru, s.getMaximum() > 100 ? 0 : s.getMaximum() <= 2 ? 2 : 1);
+        s.setDoubleClickReturnValue(
+            true, p.apvts.getParameter(id)->convertFrom0to1(p.apvts.getParameter(id)->getDefaultValue()));
         return s;
     }
     bool advanced = false, drag = false;
-    juce::TooltipWindow tips{this, 650};
+
     struct Change
     {
         Str key;
@@ -263,7 +273,7 @@ class Studio final : public juce::Component
     void mixer()
     {
         paging();
-        btn(t("Clear Solo / Δ", "Снять Solo / Δ"), 430, 70, 194,
+        btn(t("Clear Solo / Δ", "Снять соло и вырез"), 430, 70, 194,
             [this]
             {
                 cancel();
@@ -276,21 +286,29 @@ class Studio final : public juce::Component
             int y = 151 + (i - offset) * 43;
             auto& a = rows[id];
             int xs[] = {192, 273, 308, 388, 430, 489, 547};
-            const char* labels[] = {"-", "+", "-", "+", "Mute", "Solo", "Δ"};
+            Str labels[] = {"-", "+", "-", "+", t("Mute", "Выкл."), t("Solo", "Соло"), t("Cut", "Вырез")};
             for (int j = 0; j < 7; ++j)
             {
                 auto& b = btn(
-                    Str::fromUTF8(labels[j]), xs[j], y, j < 4 ? 30 : 54, [this, id, j] { channel(id, j); },
+                    labels[j], xs[j], y, j < 4 ? 30 : 54, [this, id, j] { channel(id, j); },
                     j == 4   ? a.mute
                     : j == 5 ? a.solo
                     : j == 6 ? a.delta
                              : false);
                 b.setEnabled(j != 6 || a.canDelta);
+                if (j == 4)
+                    b.setTooltip(t("Mute this track, including on export",
+                                   "Отключить звук дорожки, в том числе при экспорте"));
+                if (j == 5)
+                    b.setTooltip(t("Solo only this track in the group", "Слушать только эту дорожку группы"));
+                if (j == 6)
+                    b.setTooltip(t("Hear only the frequencies removed on this track",
+                                   "Слушать только вырезанные частоты дорожки"));
                 if (j < 4)
                     b.setTooltip(j < 2 ? t("Output trim ±0.5 dB", "Выход ±0,5 дБ")
                                        : t("Duck ±0.1", "Подавление ±0,1"));
             }
-            btn(t("Copy", "Копия"), 610, y, 70, [this, id] { copy(id, false); });
+            btn(t("Copy", "Копировать"), 610, y, 70, [this, id] { copy(id, false); });
             btn(t("Paste", "Вставить"), 685, y, 82, [this, id] { copy(id, true); }).setEnabled(!clipboard.empty());
         }
     }
@@ -323,7 +341,7 @@ class Studio final : public juce::Component
         if (page == 8)
         {
             btn(
-                "Simple", 24, 140, 170,
+                t("Simple", "Простой"), 24, 140, 170,
                 [this]
                 {
                     advanced = false;
@@ -331,14 +349,14 @@ class Studio final : public juce::Component
                 },
                 !advanced);
             btn(
-                "Advanced", 204, 140, 170,
+                t("Advanced", "Расширенный"), 204, 140, 170,
                 [this]
                 {
                     advanced = true;
                     layout();
                 },
                 advanced);
-            btn("RU / EN", 384, 140, 170, [this] { p.mixBus->uiLanguage = ru ? 0 : 1; });
+            btn(t("Russian", "Английский"), 384, 140, 170, [this] { p.mixBus->uiLanguage = ru ? 0 : 1; });
             int zoom[] = {85, 100, 120, 150, 200};
             for (int i = 0; i < 5; ++i)
                 btn(
@@ -350,8 +368,8 @@ class Studio final : public juce::Component
                     },
                     p.mixBus->uiZoomIdx == i);
         }
-        btn(t("Undo", "Назад"), 560, 628, 95, [this] { history(false); });
-        btn(t("Redo", "Вперёд"), 663, 628, 95, [this] { history(true); });
+        btn(t("Undo", "Отменить"), 560, 628, 95, [this] { history(false); });
+        btn(t("Redo", "Повторить"), 663, 628, 95, [this] { history(true); });
     }
     float proposal = -1;
     bool limited = false;
@@ -362,7 +380,7 @@ class Studio final : public juce::Component
         {
             auto id = ids[i];
             btn(
-                p.apvts.getParameter(id)->getName(14), 18 + i * 108, 72, 102,
+                hmmui::param(id, ru), 18 + i * 108, 72, 102,
                 [this, id]
                 {
                     put(p, id, p.value(id) < .5f ? 1 : 0);
@@ -370,7 +388,8 @@ class Studio final : public juce::Component
                 },
                 p.value(id) >= .5f);
         }
-        const char* modes[] = {"Clean", "Modern", "Aggressive", "Analog", "Hard Clip", "Soft Clip"};
+        Str modes[] = {t("Clean", "Чистый"),      t("Modern", "Современный"),     t("Aggressive", "Агрессивный"),
+                       t("Analog", "Аналоговый"), t("Hard clip", "Жёсткий срез"), t("Soft clip", "Мягкий срез")};
         for (int i = 0; i < 6; ++i)
             btn(
                 modes[i], 18 + 126 * i, 120, 119,
@@ -384,7 +403,7 @@ class Studio final : public juce::Component
                               "targetLU", "maxGR", "limiterDrive", "masterCeiling"};
         for (int i = 0; i < 8; ++i)
             knob(keys[i], 20 + (i % 2) * 380, 174 + i / 2 * 43, 365);
-        btn(p.drivePreview >= 0 ? "Reset" : t("Preview", "Сравнить"), 20, 370, 116,
+        btn(p.drivePreview >= 0 ? t("Reset", "Вернуть") : t("Preview", "Сравнить"), 20, 370, 116,
             [this]
             {
                 if (p.drivePreview >= 0)
@@ -417,7 +436,9 @@ class Studio final : public juce::Component
                 layout();
             })
             .setEnabled(p.drivePreview >= 0);
-        const char* mon[] = {"Off", "Band Solo", "Mono", "Mid", "Side", "Low End", "Small", "Phone", "Dim"};
+        Str mon[] = {t("Off", "Выкл."),      t("Band", "Полоса"),   t("Mono", "Моно"),
+                     t("Mid", "Центр"),      t("Side", "Края"),     t("Low end", "Низ"),
+                     t("Small", "Малые АС"), t("Phone", "Телефон"), t("Dim", "Тише")};
         for (int i = 0; i < 9; ++i)
             btn(
                 mon[i], 18 + i * 84, 501, 80,
@@ -437,23 +458,22 @@ class Studio final : public juce::Component
         for (auto& s : sliders)
             s.setVisible(false);
         nb = ns = 0;
-        Str tabs[] = {t("Assistant", "Ассистент"), t("Spectrum", "Спектр"),     t("Reference", "Референс"),
-                      t("Sections", "Секции"),     t("Mastering", "Мастеринг"), t("Overview", "Обзор"),
-                      t("Mixer", "Микшер"),        t("Dynamics", "Динамика"),   t("Settings", "Опции")};
-        for (int i = 0; i < int(std::size(tabs)); ++i)
-        {
-            int k = pages[i];
-            btn(
-                tabs[k], 9 + i * 80, 14, 77, [this, k] { open(k); }, k == page)
-                .setTooltip(Str(i + 1) + "  ·  " + tabs[k]);
-        }
+        start.setTextValueSuffix(t(" s", " с"));
+        length.setTextValueSuffix(t(" s", " с"));
         extra();
         if (page == 4)
             mastering();
-        btn("X", 732, 14, 40, [this] { close(); });
+        btn(t("Home", "Главная"), 666, 14, 104, [this] { close(); })
+            .setTooltip(t("Back to main controls (Esc)", "Вернуться на главную (Esc)"));
         if (page == 0)
         {
-            btn(t("Scan 5 s", "Замер 5 с"), 18, 70, 120, [this] { scan(); }).setEnabled(!scanning);
+            bool ready = std::any_of(order.begin(), order.end(),
+                                     [this](auto& id)
+                                     {
+                                         auto& a = rows.at(id);
+                                         return a.valid && !a.lock;
+                                     });
+            btn(t("Scan 5 s", "Замер 5 с"), 18, 70, 120, [this] { scan(); }).setEnabled(!scanning && !order.empty());
             btn(
                 preview ? "A / B" : t("Preview", "Сравнить"), 146, 70, 112,
                 [this]
@@ -467,15 +487,16 @@ class Studio final : public juce::Component
                         balance(1);
                 },
                 preview)
-                .setEnabled(!scanning && !applied);
-            btn(t("Apply", "Применить"), 266, 70, 116, [this] { balance(2); }).setEnabled(!scanning && !applied);
+                .setEnabled(ready && !scanning && !applied);
+            btn(t("Apply", "Применить"), 266, 70, 116, [this] { balance(2); })
+                .setEnabled(ready && !scanning && !applied);
             btn(t("Undo", "Отменить"), 390, 70, 115, [this] { balance(3); }).setEnabled(applied);
             paging();
             for (int i = offset; i < std::min(offset + 10, int(order.size())); ++i)
             {
                 auto id = order[i];
                 btn(
-                    rows[id].lock ? "LOCK" : "---", 683, 157 + (i - offset) * 43, 75,
+                    rows[id].lock ? t("Locked", "Защита") : t("Lock", "Защитить"), 683, 157 + (i - offset) * 43, 75,
                     [this, id]
                     {
                         rows[id].lock = !rows[id].lock;
@@ -538,7 +559,7 @@ class Studio final : public juce::Component
             start.setVisible(true);
             length.setVisible(true);
             btn(t("Load 1–8 files", "Выбрать 1–8 файлов"), 18, 365, 190, [this] { load(); });
-            btn(t("Capture EQ", "Рассчитать EQ"), 18, 430, 190,
+            btn(t("Capture EQ", "Подобрать тембр"), 18, 430, 190,
                 [this]
                 {
                     if (!p.hasReference || p.masterShortTermLufs < -65)
@@ -557,10 +578,11 @@ class Studio final : public juce::Component
         }
         if (page == 3)
         {
-            Str parts[] = {"Intro", "Verse", "Chorus", "Breakdown", "Solo", "Outro"};
+            Str parts[] = {t("Intro", "Вступление"),    t("Verse", "Куплет"), t("Chorus", "Припев"),
+                           t("Breakdown", "Брейкдаун"), t("Solo", "Соло"),    t("Outro", "Финал")};
             for (int i = 0; i < 6; ++i)
                 btn(
-                    i == section ? "STOP" : parts[i], 18, 147 + 64 * i, 126,
+                    i == section ? t("STOP", "Стоп") : parts[i], 18, 147 + 64 * i, 126,
                     [this, i]
                     {
                         if (i == section)
@@ -596,6 +618,13 @@ class Studio final : public juce::Component
 
   public:
     inline static constexpr int pages[] = {5, 6, 7, 1, 4, 2, 0, 3, 8};
+    int selectedPage() const
+    {
+        for (int i = 0; i < 9; ++i)
+            if (pages[i] == page)
+                return i + 1;
+        return 0;
+    }
     bool keyPressed(const juce::KeyPress& key) override
     {
         int k = key.getKeyCode();
@@ -725,10 +754,10 @@ class Studio final : public juce::Component
                 a.solo = solo;
                 a.delta = delta;
                 a.canDelta = duckable;
-                a.name = (u.hostTrack.name.isNotEmpty() ? u.hostTrack.name
-                                                        : u.apvts.getParameter("role")->getCurrentValueAsText())
-                             .substring(0, 18) +
-                         "  " + id.substring(0, 4);
+                a.name =
+                    (u.hostTrack.name.isNotEmpty() ? u.hostTrack.name : hmmui::roles[size_t(u.value("role"))].get(ru))
+                        .substring(0, 18) +
+                    "  " + id.substring(0, 4);
                 a.colour = u.hostTrack.colour.isTransparent()
                                ? juce::Colour::fromHSV(float(u.value("role") / 14), .57f, .95f, 1.f)
                                : u.hostTrack.colour;
@@ -793,18 +822,41 @@ class Studio final : public juce::Component
         {
             g.setColour(juce::Colour(accent ? 0xffffa16d : 0xffd0dbe7));
             g.setFont(juce::FontOptions(14.f));
-            g.drawText(s, x, y, w, 24, juce::Justification::centredLeft);
+            g.drawFittedText(s, x, y, w, 24, juce::Justification::centredLeft, 1);
         };
+        int active = selectedPage();
+        g.setColour(juce::Colour(0xff202b39));
+        g.fillRect(0, 0, 788, 58);
+        g.setColour(juce::Colour(0xffffaf82));
+        g.setFont(juce::FontOptions(19.f, juce::Font::bold));
+        g.drawText(hmmui::sections[active].get(ru), 20, 6, 620, 24, juce::Justification::centredLeft);
+        g.setColour(juce::Colour(0xffbfd1df));
+        g.setFont(juce::FontOptions(13.f));
+        g.drawFittedText(hmmui::intro[active].get(ru), 20, 30, 632, 22, juce::Justification::centredLeft, 1);
+        if (page == 0 || page == 6)
+            for (int i = 0; i < 10 && i + offset < int(order.size()); ++i)
+            {
+                g.setColour(juce::Colour(i % 2 ? 0xff1a222e : 0xff202c38));
+                g.fillRoundedRectangle(10.f, float((page == 6 ? 147 : 153) + 43 * i), 768, 38, 5);
+            }
+        if (page == 4 || page == 5 || page == 7)
+            for (int j = 0; j < ns; ++j)
+            {
+                auto& r = sliders[j];
+                g.setColour(juce::Colour(0xff1d2835));
+                g.fillRoundedRectangle(float(r.getX() - 116), float(r.getY() - 4), float(r.getWidth() + 123), 38, 6);
+            }
         for (int i = 0; i < ns; ++i)
             line(names[i], sliders[i].getX() - 108, sliders[i].getY() + 3, 108);
         g.setColour(juce::Colour(0xff293443));
         g.fillRect(18, 618, 750, 1);
-        line("CPU  " + fmt(p.cpu) + "%      " + Str(int(order.size())) + " tracks     /     " +
-                 (advanced ? "Advanced" : "Simple") + "     /     1–9     Esc",
+        line(t("CPU  ", "ЦП  ") + fmt(p.cpu) + "%      " + t("Tracks  ", "Дорожек  ") + Str(int(order.size())) +
+                 "     /     " + (advanced ? t("Advanced", "Расширенный") : t("Simple", "Простой")),
              20, 631, 530, true);
         if (page == 5)
         {
-            Str labels[] = {"LUFS-S", "TP   dB", "GLUE   dB", "LIMIT   dB"};
+            Str labels[] = {"LUFS-S", t("Peak, dBTP", "Пик, дБТП"), t("Glue, dB", "Сжатие, дБ"),
+                            t("Limiter, dB", "Лимитер, дБ")};
             float vals[] = {p.masterShortTermLufs, p.masterTruePeakDb, p.masterGlueGrDb, p.masterLimiterGrDb};
             for (int i = 0; i < 4; ++i)
             {
@@ -824,8 +876,8 @@ class Studio final : public juce::Component
         if (page == 6)
         {
             line(t("Satellite channels", "Каналы спутников"), 20, 74, 480, true);
-            line("Level dB", 216, 115, 93, true);
-            line("Duck", 345, 115, 82, true);
+            line(t("Level dB", "Выход, дБ"), 210, 115, 93, true);
+            line(t("Duck", "Подавление"), 317, 115, 104, true);
             if (order.empty())
                 line(t("No tracks. Add another instance and choose a role.",
                        "Нет дорожек. Добавьте ещё один экземпляр и выберите роль."),
@@ -843,6 +895,10 @@ class Studio final : public juce::Component
                 line(fmt(a.duck), 350, y, 36);
             }
         }
+        if (page == 7 && !advanced)
+            line(t("In Settings, choose Advanced to reveal the remaining controls.",
+                   "Выберите «Расширенный» в настройках, чтобы увидеть остальные регуляторы."),
+                 24, 392);
         if (page == 7)
             line(t("Dynamics and drive", "Динамика и перегруз"), 22, 74, 720, true);
         if (page == 8)
@@ -854,7 +910,7 @@ class Studio final : public juce::Component
                    "Повтор"),
                  24, 334);
             line(t("CPU shows the processing time of this instance as a fraction of block time.",
-                   "CPU показывает время работы этого экземпляра в процентах от длительности блока."),
+                   "ЦП показывает время работы этого экземпляра в процентах от длительности блока."),
                  24, 382);
         }
         if (page == 1)
@@ -864,27 +920,40 @@ class Studio final : public juce::Component
         }
         if (page == 4)
         {
-            line("LUFS-S  " + fmt(p.masterShortTermLufs) + "     TP  " + fmt(p.masterTruePeakDb) + "     GR  " +
-                     fmt(p.masterLimiterGrDb),
+            line("LUFS-S  " + fmt(p.masterShortTermLufs) + "" + t("     TP  ", "     Пик  ") +
+                     fmt(p.masterTruePeakDb) + t("     GR  ", "     Сжатие  ") + fmt(p.masterLimiterGrDb),
                  275, 373, 465, true);
             line(p.drivePreview >= 0
-                     ? "Drive   " + fmt(proposal) + " dB    " +
-                           (limited ? t("Target outside budget", "Цель вне бюджета") : Str())
+                     ? t("Drive   ", "Усиление   ") + fmt(proposal) + t(" dB    ", " дБ    ") +
+                           (limited ? t("Target outside budget", "Цель недостижима при этих ограничениях") : Str())
                      : t("Play audio with limiter enabled", "Включите лимитер и запустите воспроизведение"),
                  20, 420);
             line(t("Monitor   /   disable before live export",
                    "Мониторинг   /   отключите перед экспортом в реальном времени"),
                  20, 464, 728, true);
             line(t("Set Punch above zero for Glue and Clip. Select oversampling on the main panel.",
-                   "Для Glue и Clip поднимите Punch. Оверсэмплинг задаётся в главном окне."),
+                   "Для компрессора и клиппера добавьте напор. Передискретизация — на главной."),
                  20, 572);
         }
         if (page == 0)
         {
-            line(scanning ? fmt(elapsed) + " s" : Str(int(order.size())) + " tracks", 522, 72, 110, true);
-            line(t("Track                                Input dB      Trim         Proposed        Duck GR",
-                   "Дорожка                          Вход дБ       Trim         Предложено     Duck GR"),
-                 24, 116, 720, true);
+            line(scanning ? fmt(elapsed) + t(" s", " с") : t("Tracks  ", "Дорожек  ") + Str(int(order.size())), 522,
+                 72, 110, true);
+            if (order.empty())
+                line(t("Add another instance, choose an instrument and use the same group.",
+                       "Добавьте плагин на дорожку, выберите инструмент и ту же группу, что на мастере."),
+                     24, 185);
+            else if (scanning)
+            {
+                g.setColour(juce::Colour(0xff71d6bd));
+                g.fillRect(20, 105, int(740 * std::clamp(elapsed / 5., 0., 1.)), 3);
+            }
+            line(t("Track", "Дорожка"), 24, 116, 188, true);
+            line(t("Input, dB", "Вход, дБ"), 220, 116, 88, true);
+            line(t("Trim, dB", "Выход, дБ"), 312, 116, 90, true);
+            line(t("Proposed", "Предложено"), 404, 116, 120, true);
+            line(t("Duck, dB", "Срез, дБ"), 530, 116, 120, true);
+            line(t("Exclude", "Защита"), 683, 116, 94, true);
             for (int i = offset; i < std::min(offset + 10, int(order.size())); ++i)
             {
                 auto& a = rows[order[i]];
@@ -899,7 +968,7 @@ class Studio final : public juce::Component
                 }
             }
             line(t("Play the dense passage. Lock tracks to exclude them from Apply.",
-                   "Запустите плотный фрагмент. LOCK исключает дорожку из применения."),
+                   "Включите плотный фрагмент и нажмите «Замер». Защищённые дорожки сохранят уровень."),
                  20, 593);
         }
         if (page == 1 || page == 2)
@@ -929,13 +998,14 @@ class Studio final : public juce::Component
                     if (p.masterTonalRelDb[i] > p.masterTonalRelDb[k])
                         k = i;
                 line(t("Presence peak   ", "Пик верхней середины   ") + Str(int(kBandCentersHz[k])) +
-                         " Hz     Crest  " + fmt(a[2]) + " dB",
+                         t(" Hz     Crest  ", " Гц     Пик-фактор  ") + fmt(a[2]) + t(" dB", " дБ"),
                      20, 477);
                 line(a[2] < 7
-                         ? t("Check transients. Reduce drive.", "Проверьте атаки. Уменьшите Drive.")
-                         : t("Check masking in Assistant / Duck GR", "Проверьте маскировку в Ассистент / Duck GR"),
+                         ? t("Check transients. Reduce drive.", "Проверьте атаки. Уменьшите усиление.")
+                         : t("Check masking in Assistant / Duck GR", "Проверьте срезы на странице «Баланс дорожек»."),
                      20, 512);
-                line(duckHz > 0 ? duckTrack + "     " + fmt(duckHz) + " Hz     " + fmt(duckDb) + " dB"
+                line(duckHz > 0 ? duckTrack + "     " + fmt(duckHz) + t(" Hz     ", " Гц     ") + fmt(duckDb) +
+                                      t(" dB", " дБ")
                                 : t("No active ducking", "Нет активного подавления"),
                      20, 547, 717, true);
                 line(t("Disable auditions before real-time export.",
@@ -950,13 +1020,16 @@ class Studio final : public juce::Component
                      20, 486, 730, true);
                 if (p.refMeasured)
                 {
-                    line("LUFS   " + fmt(a[0]) + " / " + fmt(b[0]) + "      Ref gain   " + fmt(a[0] - b[0]) + " dB",
+                    line("LUFS   " + fmt(a[0]) + " / " + fmt(b[0]) +
+                             t("      Ref gain   ", "      Поправка референса   ") + fmt(a[0] - b[0]) +
+                             t(" dB", " дБ"),
                          20, 520);
-                    line("Crest   " + fmt(a[2]) + " / " + fmt(b[2]) + " dB       Mid width   " + fmt(a[6]) + " / " +
+                    line(t("Crest   ", "Пик-фактор   ") + fmt(a[2]) + " / " + fmt(b[2]) +
+                             t(" dB       Mid width   ", " дБ       Ширина середины, %   ") + fmt(a[6]) + " / " +
                              fmt(b[6]),
                          20, 551);
-                    line("TP   " + fmt(a[1]) + "   /   " + fmt(b[1] + a[0] - b[0]) + " dBTP     " +
-                             t("at equal LUFS", "при равной LUFS"),
+                    line(t("TP   ", "Пик   ") + fmt(a[1]) + "   /   " + fmt(b[1] + a[0] - b[0]) +
+                             t(" dBTP     ", " дБТП     ") + t("at equal LUFS", "при равной LUFS"),
                          20, 582);
                 }
             }
@@ -964,10 +1037,16 @@ class Studio final : public juce::Component
         if (page == 3)
         {
             line(t("Click a section at its start and stop at its end.",
-                   "Нажмите секцию в начале фрагмента и STOP в конце."),
+                   "В начале фрагмента нажмите название части, в конце — «Стоп»."),
                  20, 65);
-            line("Time          LUFS-S         TP – S          1 – Corr         Low dB        High dB", 165, 110, 590,
-                 true);
+            Str column[] = {t("Time, s", "Время, с"), "LUFS-S",
+                            t("TP – S", "Пик − S"),   t("1 – Corr", "Ширина¹"),
+                            t("Low dB", "Низ, дБ"),   t("High dB", "Верх, дБ")};
+            for (int i = 0; i < 6; ++i)
+                line(column[i], 165 + 99 * i, 110, 95, true);
+            line(t("¹ Width = 1 minus stereo correlation. Select a saved section to measure it again.",
+                   "¹ Ширина равна единице минус корреляция. Повторный замер заменит строку."),
+                 20, 565);
             for (int i = 0; i < 6; ++i)
             {
                 auto& a = sections[i];

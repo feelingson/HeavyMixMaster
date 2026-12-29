@@ -1,4 +1,4 @@
-# 82 параметров HeavyMixMaster 2.0.0
+# 82 параметров HeavyMixMaster 2.0.1
 
 [Главная](../README.md) · [Применение по ролям](../USER_MANUAL.md)
 

@@ -185,10 +185,6 @@ HeavyMixMasterEditor::HeavyMixMasterEditor(HeavyMixMasterProcessor& p)
     sepLink = bind(sepKnob, sepLabel, "Kick Sep.", "separation", 0);
     for (size_t i = 0; i < tools.size(); ++i)
         toolLinks[i] = bind(tools[i], toolLabels[i], production::names[i], production::ids[i], 0);
-    contentView.addAndMakeVisible(engineBtn);
-    engineBtn.setBounds(408, 14, 110, 26);
-    engineBtn.setClickingTogglesState(true);
-    engineBtn.onClick = [this] { updateEngine(); };
     contentView.addChildComponent(engineBox);
     engineBox.setBounds(15, 62, 790, 666);
     engineBox.setText("METAL ENGINE");
@@ -210,21 +206,20 @@ HeavyMixMasterEditor::HeavyMixMasterEditor(HeavyMixMasterProcessor& p)
         processorRef.updateHostDisplay(
             juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
     };
-    contentView.addAndMakeVisible(showTools);
+    addAndMakeVisible(navigation);
+    navigation.setBounds(0, 0, 180, kBaseHeight);
+    for (int i = 0; i < 14; ++i)
+        navigation.items[i].onClick = [this, i] { navigate(i); };
     contentView.addChildComponent(panel);
     panel.setBounds(16, 60, 788, 672);
-    showTools.setBounds(240, 65, 84, 20);
-    contentView.addAndMakeVisible(studioBtn);
     contentView.addChildComponent(studioView);
     studioView.setBounds(16, 60, 788, 672);
-    studioBtn.setBounds(330, 65, 90, 20);
-    studioBtn.onClick = [this] { studioView.open(5); };
     studioView.load = [this]
     {
         if (!refJob)
             loadReference();
     };
-    showTools.onClick = [this] { panel.open(0); };
+
     panel.browse = [this]
     {
         if (!refJob)
@@ -232,7 +227,7 @@ HeavyMixMasterEditor::HeavyMixMasterEditor(HeavyMixMasterProcessor& p)
     };
     calibrate.onClick = [this]
     {
-        panel.open(1);
+        navigate(11);
         processorRef.requestCalibration();
     };
     currentRole = static_cast<TrackRole>(std::max(0, roleBox.getSelectedId() - 1));
@@ -240,6 +235,7 @@ HeavyMixMasterEditor::HeavyMixMasterEditor(HeavyMixMasterProcessor& p)
     updateVisibility();
     updateLocalization();
     applyZoom();
+    updateNavigation();
     startTimerHz(24);
 }
 
@@ -303,8 +299,9 @@ void HeavyMixMasterEditor::applyPreset(int presetIndex)
 void HeavyMixMasterEditor::openSavePresetDialog()
 {
     const auto dir = getUserPresetsFolder();
-    fileChooser = std::make_unique<juce::FileChooser>("Save HeavyMixMaster Preset",
-                                                      dir.getChildFile("MyMetalMix.hmm"), "*.hmm");
+    fileChooser = std::make_unique<juce::FileChooser>(
+        tr(lastLang == 1, "Save HeavyMixMaster preset", "Сохранить пресет HeavyMixMaster"),
+        dir.getChildFile("MyMetalMix.hmm"), "*.hmm");
 
     const auto flags = juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
                        juce::FileBrowserComponent::warnAboutOverwriting;
@@ -328,7 +325,8 @@ void HeavyMixMasterEditor::openSavePresetDialog()
 void HeavyMixMasterEditor::openLoadPresetDialog()
 {
     const auto dir = getUserPresetsFolder();
-    fileChooser = std::make_unique<juce::FileChooser>("Load HeavyMixMaster Preset", dir, "*.hmm");
+    fileChooser = std::make_unique<juce::FileChooser>(
+        tr(lastLang == 1, "Load HeavyMixMaster preset", "Загрузить пресет HeavyMixMaster"), dir, "*.hmm");
 
     const auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
 
@@ -357,8 +355,10 @@ void HeavyMixMasterEditor::applyZoom()
     const float scale = kScales[static_cast<size_t>(idx)];
     zoomBtn.setButtonText(kLabels[static_cast<size_t>(idx)]);
 
-    contentView.setTransform(juce::AffineTransform::scale(scale));
-    setSize(static_cast<int>(std::round(kBaseWidth * scale)), static_cast<int>(std::round(kBaseHeight * scale)));
+    navigation.setTransform(juce::AffineTransform::scale(scale));
+    contentView.setTransform(juce::AffineTransform::scale(scale).translated(180.f * scale, 0));
+    setSize(static_cast<int>(std::round((kBaseWidth + 180) * scale)),
+            static_cast<int>(std::round(kBaseHeight * scale)));
 }
 
 void HeavyMixMasterEditor::updateLocalization()
@@ -369,25 +369,132 @@ void HeavyMixMasterEditor::updateLocalization()
     lastLang = lang;
     const bool ru = (lang == 1);
 
-    langButton.setButtonText(ru ? "RU" : "EN");
-    savePresetBtn.setButtonText(tr(ru, "SAVE", "СОХР"));
-    loadPresetBtn.setButtonText(tr(ru, "LOAD", "ЗАГР"));
-    bypassToggle.setButtonText(tr(ru, "A/B BYPASS", "БАЙПАС A/B"));
+    juce::StringArray roles;
+    for (auto role : hmmui::roles)
+        roles.add(role.get(ru));
+    hmmui::items(roleBox, roles);
+    auto translateItems = [ru](juce::ComboBox& box, std::initializer_list<hmmui::Pair> strings)
+    {
+        juce::StringArray values;
+        for (auto item : strings)
+            values.add(item.get(ru));
+        hmmui::items(box, values);
+    };
+    translateItems(
+        groupBox,
+        {{"Group A", "Группа A"}, {"Group B", "Группа B"}, {"Group C", "Группа C"}, {"Group D", "Группа D"}});
+    translateItems(presetBox, {{"Modern Metal", "Современный метал"},
+                               {"Djent", "Джент"},
+                               {"Classic Rock", "Классический рок"},
+                               {"Industrial", "Индастриал"}});
+    translateItems(quality, {{"Manual", "Вручную"},
+                             {"Low latency", "Малая задержка"},
+                             {"Mixing", "Сведение"},
+                             {"Mastering", "Мастеринг"}});
+    translateItems(osBox, {{"1x", "1×"}, {"2x", "2×"}, {"4x", "4×"}});
+    roleBox.setTooltip(tr(ru, "Choose Master Hub on the output or an instrument on a track.",
+                          "На выходе выберите «Мастер». На дорожке выберите инструмент."));
+    groupBox.setTooltip(tr(ru, "Use the same group on the output and all tracks in this mix.",
+                           "Выберите одну группу на мастере и всех дорожках этого микса."));
+    presetBox.setTooltip(
+        tr(ru, "Loads starting values for this genre.", "Установить начальные значения для выбранного жанра."));
+    quality.setTooltip(
+        tr(ru, "Stop playback before changing latency.", "Остановите воспроизведение перед сменой задержки."));
+    osBox.setTooltip(tr(ru, "Oversampling in the master chain", "Передискретизация на мастер-шине"));
+    zoomBtn.setTooltip(tr(ru, "Change window size, 85 to 200%", "Масштаб окна от 85 до 200%"));
+    langButton.setTooltip(tr(ru, "Switch to Russian", "Переключить на английский"));
+    bypassToggle.setTooltip(tr(ru, "Compare against the dry signal.",
+                               "Сравнить с исходным сигналом. Область действия задаёт «Только мастер»."));
+    scope.setButtonText(tr(ru, "Master only", "Только мастер"));
+    classic.setButtonText(tr(ru, "Legacy grit", "Прежний перегруз"));
+    adaptive.setButtonText(tr(ru, "Adaptive mute", "Автоподстройка"));
+    clearRef.setButtonText(juce::String::fromUTF8("×"));
+    clearRef.setTooltip(tr(ru, "Remove reference", "Убрать референс"));
+    resetLufsBtn.setButtonText(tr(ru, "Reset", "Сброс"));
+    resetLufsBtn.setTooltip(
+        tr(ru, "Reset accumulated loudness and peaks", "Сбросить накопленные показания громкости и пиков"));
+    engineBox.setText(tr(ru, "Tone and resonances", "Тембр и резонансы"));
+    scope.setTooltip(tr(ru, "Limit bypass to the master bus, keeping track processing active.",
+                        "При обходе мастера оставить обработку на дорожках."));
+    matchBypassToggle.setTooltip(tr(ru, "Level match the dry signal during bypass.",
+                                    "Выровнять громкость исходного и обработанного сигнала при сравнении."));
+    autoRmsToggle.setTooltip(tr(ru, "Normalise detector levels.", "Выровнять уровни для анализа конфликтов."));
+    autoLvlToggle.setTooltip(tr(ru, "Use instrument priorities to adjust output levels.",
+                                "Учитывать приоритет инструментов при настройке громкости."));
+    deltaToggle.setTooltip(tr(ru, "Listen only to the material removed by conflict processing.",
+                              "Услышать только то, что вырезано при расчистке конфликтов."));
+    auto control = [&](juce::Label& label, juce::Slider& slider, const char* en, const char* other, const char* hint,
+                       const char* explanation)
+    {
+        auto name = tr(ru, en, other);
+        label.setText(name, juce::dontSendNotification);
+        slider.setTitle(name);
+        slider.setTooltip(tr(ru, hint, explanation));
+        label.setTooltip(slider.getTooltip());
+    };
+    control(widthLabel, widthKnob, "Width", "Ширина", "Stereo width above 250 Hz.",
+            "Ширина стереобазы выше 250 Гц. 100% сохраняет исходную ширину.");
+    control(fizzLabel, fizzKnob, "Fizz tamer", "Резкость", "Tame harsh upper mids.",
+            "Убирает резкий призвук в диапазоне 3,5–6,5 кГц.");
+    control(subLabel, subKnob, "Sub lock", "Низ", "Steady the bass below 150 Hz.", "Выровнять низ баса до 150 Гц.");
+    control(gritLabel, gritKnob, "Mid grit", "Перегруз", "Add midrange bite.", "Добавить перегруз в середине баса.");
+    control(sepLabel, sepKnob, "Kick sep.", "Разделение", "Separate the kick and bass.",
+            "Освободить место для бочки.");
+    for (size_t i = 0; i < tools.size(); ++i)
+    {
+        auto name = tr(ru, production::names[i], hmmui::russianTool[i]);
+        toolLabels[i].setText(name, juce::dontSendNotification);
+        tools[i].setTitle(name);
+        tools[i].setTooltip(hmmui::toolHints[i].get(ru));
+        toolLabels[i].setTooltip(tools[i].getTooltip());
+        hmmui::numbers(tools[i], ru, 2);
+    }
+    for (size_t i = 0; i < fx.size(); ++i)
+    {
+        auto name = tr(ru, engine::names[i], hmmui::russianFx[i]);
+        fxNames[i].setText(name, juce::dontSendNotification);
+        fx[i].setTitle(name);
+        fx[i].setTooltip(hmmui::fxHints[i].get(ru));
+        fxNames[i].setTooltip(fx[i].getTooltip());
+        hmmui::numbers(fx[i], ru, 2);
+    }
+    for (auto* s : {&punchSlider, &drumsSlider, &bassSlider, &riff1Slider, &riff2Slider, &soloSlider, &vocalsSlider,
+                    &synthSlider, &clearSlider, &palmMuteSlider, &drumPunchSlider, &drumTailSlider, &fizzKnob,
+                    &gritKnob, &subKnob, &sepKnob})
+        hmmui::numbers(*s, ru, 2);
+    for (auto* s : {&sensSlider, &limDriveSlider, &ceilingSlider, &outTrimSlider})
+        hmmui::numbers(*s, ru, 1, ru ? " дБ" : " dB");
+    for (auto* s : {&duckTrimSlider, &pmTrimSlider})
+        hmmui::numbers(*s, ru, 2, "×");
+    hmmui::numbers(monoBassSlider, ru, 0, ru ? " Гц" : " Hz");
+    hmmui::numbers(widthKnob, ru, 0, "%");
+    for (auto* s : {&drumsSlider, &bassSlider, &riff1Slider, &riff2Slider, &soloSlider, &vocalsSlider, &synthSlider})
+        s->setTooltip(tr(ru, "Raise this instrument's priority when frequencies overlap.",
+                         "Повысить приоритет инструмента при частотных конфликтах."));
+    clearSlider.setTooltip(
+        tr(ru, "Set the strength of conflict reduction.", "Насколько сильно ослаблять пересекающиеся частоты."));
+    limDriveSlider.setTooltip(tr(ru, "Gain before the limiter.", "Усиление сигнала на входе лимитера."));
+    ceilingSlider.setTooltip(tr(ru, "Set the target upper peak level.", "Выберите предельный уровень пиков."));
+    palmMuteSlider.setTooltip(tr(ru, "Reduce low-mid buildup in muted riffs.", "Ослабить гул приглушённых риффов."));
+    langButton.setButtonText(tr(ru, "EN", "РУ"));
+    savePresetBtn.setButtonText(tr(ru, "Save", "Сохранить"));
+    loadPresetBtn.setButtonText(tr(ru, "Load", "Загрузить"));
+    bypassToggle.setButtonText(tr(ru, "Bypass", "Обход"));
 
-    msToggle.setButtonText(tr(ru, "M/S Guitars", "M/S Гитары"));
-    cleanupToggle.setButtonText(tr(ru, "Auto HPF/LPF", "Авто HPF/LPF"));
+    msToggle.setButtonText(tr(ru, "M/S Guitars", "Центр гитар"));
+    cleanupToggle.setButtonText(tr(ru, "Auto HPF/LPF", "Автофильтры"));
     matchBypassToggle.setButtonText(tr(ru, "Match A/B", "Уровень A/B"));
-    autoRmsToggle.setButtonText(tr(ru, "Auto-RMS", "Авто-RMS"));
+    autoRmsToggle.setButtonText(tr(ru, "Auto-RMS", "Автокоррекция анализа"));
     autoLvlToggle.setButtonText(tr(ru, "Auto-Level", "Авто-Баланс"));
     limiterToggle.setButtonText(tr(ru, "Limiter", "Лимитер"));
 
     analyzerModeBtn.setButtonText(showTonalBal ? tr(ru, "VIEW: TONAL BAL", "ВИД: БАЛАНС АЧХ")
                                                : tr(ru, "VIEW: CONFLICTS", "ВИД: КОНФЛИКТЫ"));
 
-    localBypassToggle.setButtonText(tr(ru, "LOCAL BYPASS", "ЛОК. БАЙПАС"));
-    deltaToggle.setButtonText(tr(ru, "DELTA (Solo Cut)", "ДЕЛЬТА (Вырез)"));
+    localBypassToggle.setButtonText(tr(ru, "LOCAL BYPASS", "Обход дорожки"));
+    deltaToggle.setButtonText(tr(ru, "DELTA (Solo Cut)", "Слушать вырез"));
 
-    clearLabel.setText(tr(ru, "Conflict Clear", "Очистка"), juce::dontSendNotification);
+    clearLabel.setText(tr(ru, "Conflict Clear", "Расчистка"), juce::dontSendNotification);
     sensLabel.setText(tr(ru, "Sensitivity", "Чувствит."), juce::dontSendNotification);
     palmMuteLabel.setText(tr(ru, "Palm-Mute", "Палм-мьют"), juce::dontSendNotification);
 
@@ -397,11 +504,11 @@ void HeavyMixMasterEditor::updateLocalization()
     riff2Label.setText(tr(ru, "Riff Guitar 2", "Рифф 2"), juce::dontSendNotification);
     soloLabel.setText(tr(ru, "Solo Guitar", "Соло"), juce::dontSendNotification);
     vocalsLabel.setText(tr(ru, "Vocals Focus", "Вокал"), juce::dontSendNotification);
-    synthLabel.setText(tr(ru, "Synth / FX", "Синты / FX"), juce::dontSendNotification);
+    synthLabel.setText(tr(ru, "Synth / FX", "Синт. и эфф."), juce::dontSendNotification);
 
-    monoBassLabel.setText(tr(ru, "Mono Bass", "Моно-бас"), juce::dontSendNotification);
-    punchLabel.setText(tr(ru, "Master Punch", "Панч"), juce::dontSendNotification);
-    limDriveLabel.setText(tr(ru, "Limiter Drive", "Лимитер"), juce::dontSendNotification);
+    monoBassLabel.setText(tr(ru, "Mono Bass", "Монониз"), juce::dontSendNotification);
+    punchLabel.setText(tr(ru, "Master Punch", "Напор"), juce::dontSendNotification);
+    limDriveLabel.setText(tr(ru, "Limiter Drive", "Усиление"), juce::dontSendNotification);
     ceilingLabel.setText(tr(ru, "Ceiling", "Потолок"), juce::dontSendNotification);
 
     duckTrimLabel.setText(tr(ru, "Duck Trim", "Глубина"), juce::dontSendNotification);
@@ -413,7 +520,7 @@ void HeavyMixMasterEditor::updateLocalization()
 
 void HeavyMixMasterEditor::updateEngine()
 {
-    bool open = engineBtn.getToggleState() && currentRole != TrackRole::MasterHub;
+    bool open = engineBox.isVisible() && currentRole != TrackRole::MasterHub;
     engineBox.setVisible(open);
     processorRef.auditionEngine = 0;
     if (open)
@@ -442,11 +549,10 @@ void HeavyMixMasterEditor::updateVisibility()
     const bool isMaster = (currentRole == TrackRole::MasterHub);
     savePresetBtn.setVisible(true);
     loadPresetBtn.setVisible(true);
-    engineBtn.setVisible(!isMaster);
-    engineBtn.setToggleState(false, juce::dontSendNotification);
+    engineBox.setVisible(false);
     updateEngine();
-    studioBtn.setVisible(isMaster);
-    showTools.setVisible(isMaster);
+    if (!isMaster && studioView.isVisible())
+        studioView.close();
     if (!isMaster)
         panel.dismiss();
     scope.setVisible(isMaster);
@@ -515,11 +621,9 @@ void HeavyMixMasterEditor::timerCallback()
     applyZoom();
     updateLocalization();
     studioView.tick();
+    updateNavigation();
     updateTools();
-    if (panel.isVisible())
-        panel.repaint();
-    else
-        contentView.repaint();
+    contentView.repaint();
 }
 
 void HeavyMixMasterEditor::paintContent(juce::Graphics& g)
@@ -539,16 +643,24 @@ void HeavyMixMasterEditor::paintContent(juce::Graphics& g)
     g.setColour(juce::Colour(0xff2c303a));
     g.drawHorizontalLine(54, 0.0f, static_cast<float>(kBaseWidth));
 
-    g.setColour(juce::Colour(0xffe04f33));
-    g.fillRoundedRectangle(16.0f, 14.0f, 5.0f, 26.0f, 2.0f);
-
-    g.setColour(juce::Colours::white);
-    g.setFont(juce::FontOptions(16.5f, juce::Font::bold));
-    g.drawText("HEAVY MIX MASTER", 28, 12, 174, 20, juce::Justification::left);
-    g.setColour(juce::Colour(0xff8a92a0));
-    g.setFont(juce::FontOptions(10.0f));
-    g.drawText("v2.0.0  |  METAL MIXING SUITE", 28, 31, 174, 14, juce::Justification::left);
-
+    g.setColour(juce::Colour(0xffaabed0));
+    g.setFont(juce::FontOptions(11.f, juce::Font::bold));
+    auto caption = [&](int x, int w, juce::String text)
+    { g.drawText(text, x, 2, w, 16, juce::Justification::centredLeft); };
+    caption(18, 162, tr(ru, "Track role", "Роль дорожки"));
+    caption(193, 92, tr(ru, "Group", "Группа"));
+    caption(295, 135,
+            currentRole == TrackRole::MasterHub ? tr(ru, "Genre preset", "Жанр") : tr(ru, "Track", "Дорожка"));
+    caption(442, 176, tr(ru, "Presets", "Пресеты"));
+    caption(626, 105, tr(ru, "View", "Вид"));
+    if (currentRole != TrackRole::MasterHub)
+    {
+        g.setColour(juce::Colour(0xff80d8ca));
+        g.setFont(juce::FontOptions(13.f));
+        g.drawFittedText(processorRef.hostTrack.name.isNotEmpty() ? processorRef.hostTrack.name
+                                                                  : hmmui::roles[size_t(currentRole)].get(ru),
+                         295, 20, 134, 28, juce::Justification::centredLeft, 1);
+    }
     auto drawCard = [&g](juce::Rectangle<float> r, const juce::String& title)
     {
         g.setColour(juce::Colour(0xff1b1e24));
@@ -572,16 +684,16 @@ void HeavyMixMasterEditor::paintContent(juce::Graphics& g)
 
         g.setColour(juce::Colour(0xffb5bcc7));
         g.setFont(juce::FontOptions(10.f));
-        g.drawText(
-            tr(ru, "Click: bypass role   /   Cmd + click: Delta", "Клик: байпас роли   /   Cmd + клик: дельта"), 365,
-            68, 425, 16, juce::Justification::right);
+        g.drawText(tr(ru, "Click: bypass role   /   Cmd + click: Delta",
+                      "Щелчок — обход роли   /   ⌘ + щелчок — слушать вырез"),
+                   365, 68, 425, 16, juce::Justification::right);
         for (size_t i = 1; i < kNumRoles; ++i)
         {
             const auto& c = grp.channels[i];
             const int cmd = c.command.load(), count = c.count.load();
             const auto colour = cmd == 1                   ? juce::Colour(0xffffb300)
                                 : cmd == 2                 ? juce::Colour(0xff29b6f6)
-                                : !count                   ? juce::Colour(0xff424653)
+                                : !count                   ? juce::Colour(0xff8290a4)
                                 : c.duckGrDb.load() < -.5f ? juce::Colour(0xffff6843)
                                                            : juce::Colour(0xff59c482);
             const int x = 28 + 59 * (int(i) - 1);
@@ -590,16 +702,15 @@ void HeavyMixMasterEditor::paintContent(juce::Graphics& g)
             g.setColour(colour);
             g.drawRoundedRectangle(float(x), 86, 56, 20, 4, 1);
             g.setFont(juce::FontOptions(10.f, juce::Font::bold));
-            juce::String label(roleNames[i]);
+            auto label = hmmui::badge(i, ru);
             if (cmd)
-                label += cmd == 1 ? " B" : " D";
+                label += cmd == 1 ? tr(ru, " B", " О") : tr(ru, " D", " Δ");
             else if (count > 1)
-                label += " x" + juce::String(count);
-            g.drawText(label, x, 86, 56, 20, juce::Justification::centred);
+                label += juce::String::fromUTF8(" ×") + juce::String(count);
+            g.drawFittedText(label, x + 1, 86, 54, 20, juce::Justification::centred, 1);
         }
         // Карточка 2 (Левая): Баланс, калибровка и Palm-Mute
-        drawCard({16.0f, 120.0f, 404.0f, 344.0f},
-                 tr(ru, "MIX DOMINANCE & CALIBRATION", "БАЛАНС ПРИОРИТЕТОВ И КАЛИБРОВКА"));
+        drawCard({16.0f, 120.0f, 404.0f, 344.0f}, tr(ru, "MIX DOMINANCE & CALIBRATION", "ПРИОРИТЕТЫ ИНСТРУМЕНТОВ"));
 
         // Карточка 3 (Правая верх): Master Bus
         drawCard({432.0f, 120.0f, 372.0f, 224.0f}, tr(ru, "MASTER BUS", "МАСТЕР-ШИНА"));
@@ -618,8 +729,9 @@ void HeavyMixMasterEditor::paintContent(juce::Graphics& g)
         {
             g.setColour(juce::Colour(0xffffb300));
             g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-            g.drawText("A/B " + juce::String(matchDb >= 0.0f ? "+" : "") + juce::String(matchDb, 1) + " dB", 654, 358,
-                       94, 16, juce::Justification::right);
+            g.drawText("A/B " + juce::String(matchDb >= 0.0f ? "+" : "") + juce::String(matchDb, 1) +
+                           tr(ru, " dB", " дБ"),
+                       639, 358, 94, 16, juce::Justification::right);
         }
 
         auto drawMetric =
@@ -637,15 +749,16 @@ void HeavyMixMasterEditor::paintContent(juce::Graphics& g)
                        juce::Justification::centred);
         };
 
-        auto fmtLufs = [](float v) { return (v <= -69.5f) ? "-inf" : juce::String(v, 1); };
+        auto fmtLufs = [](float v) { return (v <= -69.5f) ? juce::String::fromUTF8("−∞") : juce::String(v, 1); };
 
-        drawMetric(444.0f, 380.0f, 68.0f, "ST LUFS", fmtLufs(stLufs),
+        drawMetric(444.0f, 380.0f, 68.0f, "LUFS-S", fmtLufs(stLufs),
                    stLufs > -7.0f ? juce::Colour(0xffe04f33) : juce::Colours::white);
-        drawMetric(517.0f, 380.0f, 68.0f, "INT LUFS", fmtLufs(intLufs), juce::Colour(0xff29b6f6));
-        drawMetric(590.0f, 380.0f, 68.0f, "TP est.", fmtLufs(tpDb),
+        drawMetric(517.0f, 380.0f, 68.0f, "LUFS-I", fmtLufs(intLufs), juce::Colour(0xff29b6f6));
+        drawMetric(590.0f, 380.0f, 68.0f, tr(ru, "Est. peak", "ПИК"), fmtLufs(tpDb),
                    tpDb > -0.2f ? juce::Colour(0xffe04f33) : juce::Colour(0xff66bb6a));
-        drawMetric(663.0f, 380.0f, 63.0f, "GLUE", juce::String(glueGr, 1), juce::Colour(0xffffb300));
-        drawMetric(731.0f, 380.0f, 61.0f, "LIM", juce::String(limGr, 1), juce::Colour(0xffe04f33));
+        drawMetric(663.0f, 380.0f, 63.0f, tr(ru, "GLUE", "СЖАТИЕ"), juce::String(glueGr, 1),
+                   juce::Colour(0xffffb300));
+        drawMetric(731.0f, 380.0f, 61.0f, tr(ru, "LIM", "ЛИМИТ"), juce::String(limGr, 1), juce::Colour(0xffe04f33));
 
         // Шкалы фазовой корреляции (-1 .. +1): Full Mix и Low-End (<150 Hz)
         auto drawPhaseBar = [&g](float x, float y, float w, const juce::String& label, float corr)
@@ -690,7 +803,7 @@ void HeavyMixMasterEditor::paintContent(juce::Graphics& g)
         const juce::String bottomTitle =
             bypassed ? tr(ru, "GLOBAL A/B BYPASS ACTIVE", "ГЛОБАЛЬНЫЙ БАЙПАС АКТИВЕН")
                      : (showTonalBal ? tr(ru, "TONAL BALANCE OVERLAY (TARGET CORRIDOR vs MASTER MIX)",
-                                          "ТОНАЛЬНЫЙ БАЛАНС (ЭТАЛОННЫЙ КОРИДОР ЖАНРА vs МАСТЕР)")
+                                          "ТОНАЛЬНЫЙ БАЛАНС   /   МИКС И ОРИЕНТИР ЖАНРА")
                                      : tr(ru, "LIVE FREQUENCY CONFLICT HEATMAP (45 Hz - 8 kHz)",
                                           "ЖИВАЯ КАРТА ЧАСТОТНЫХ КОНФЛИКТОВ (45 Гц - 8 кГц)"));
         drawCard({16.0f, 474.0f, 788.0f, 122.0f},
@@ -768,7 +881,8 @@ void HeavyMixMasterEditor::paintContent(juce::Graphics& g)
 
                 g.setColour(juce::Colour(0xff7d8594));
                 g.setFont(juce::FontOptions(9.5f));
-                g.drawText(kFreqLabels[b], static_cast<int>(x - 2), 575, static_cast<int>(barW + 4), 14,
+                g.drawText((ru ? juce::String(int(kBandCentersHz[b])) : juce::String(kFreqLabels[b])),
+                           static_cast<int>(x - 2), 575, static_cast<int>(barW + 4), 14,
                            juce::Justification::centred);
             }
         }
@@ -790,7 +904,8 @@ void HeavyMixMasterEditor::paintContent(juce::Graphics& g)
 
                 g.setColour(juce::Colour(0xff7d8594));
                 g.setFont(juce::FontOptions(9.5f));
-                g.drawText(kFreqLabels[b], static_cast<int>(x - 2), 575, static_cast<int>(barW + 4), 14,
+                g.drawText((ru ? juce::String(int(kBandCentersHz[b])) : juce::String(kFreqLabels[b])),
+                           static_cast<int>(x - 2), 575, static_cast<int>(barW + 4), 14,
                            juce::Justification::centred);
             }
         }
@@ -821,11 +936,11 @@ void HeavyMixMasterEditor::paintContent(juce::Graphics& g)
         g.setColour((bypassed || locByp) ? juce::Colour(0xffffb300) : juce::Colour(0xff66bb6a));
         g.setFont(juce::FontOptions(12.5f, juce::Font::bold));
         const juce::String statusStr =
-            bypassed ? tr(ru, "GLOBAL BYPASS ACTIVE", "ГЛОБАЛЬНЫЙ БАЙПАС (Master Hub)")
-                     : (locByp ? tr(ru, "LOCAL BYPASS ACTIVE", "ЛОКАЛЬНЫЙ БАЙПАС АКТИВЕН")
+            bypassed ? tr(ru, "GLOBAL BYPASS ACTIVE", "МАСТЕР ОТКЛЮЧИЛ ОБРАБОТКУ")
+                     : (locByp ? tr(ru, "LOCAL BYPASS ACTIVE", "ОБРАБОТКА ДОРОЖКИ ОТКЛЮЧЕНА")
                                : (isDuckedRole(currentRole)
-                                      ? tr(ru, "ACTIVE: DYNAMIC CONFLICT DUCKING", "АКТИВЕН: ДИНАМИЧЕСКИЙ ДАКИНГ")
-                                      : tr(ru, "ACTIVE: SIDECHAIN TRIGGER SOURCE", "АКТИВЕН: ИСТОЧНИК САЙДЧЕЙНА")));
+                                      ? tr(ru, "ACTIVE: DYNAMIC CONFLICT DUCKING", "РАСЧИСТКА КОНФЛИКТОВ")
+                                      : tr(ru, "ACTIVE: SIDECHAIN TRIGGER SOURCE", "УПРАВЛЯЕТ ДРУГИМИ ДОРОЖКАМИ")));
         g.drawText(statusStr, 434, 96, 356, 20, juce::Justification::left);
 
         // Input Envelope
@@ -846,8 +961,8 @@ void HeavyMixMasterEditor::paintContent(juce::Graphics& g)
             g.setColour(juce::Colour(0xffe04f33));
             g.fillRoundedRectangle(434.0f, 154.0f, 356.0f * grNorm, 22.0f, 4.0f);
             g.setColour(juce::Colours::white);
-            g.drawText(tr(ru, "Dynamic Ducking: ", "Подавление: ") + juce::String(gr, 1) + " dB", 442, 154, 280, 22,
-                       juce::Justification::left);
+            g.drawText(tr(ru, "Dynamic Ducking: ", "Подавление: ") + juce::String(gr, 1) + tr(ru, " dB", " дБ"), 442,
+                       154, 280, 22, juce::Justification::left);
         }
         else if (isDrumPunchRole(currentRole))
         {
@@ -856,14 +971,14 @@ void HeavyMixMasterEditor::paintContent(juce::Graphics& g)
             g.fillRoundedRectangle(434.0f, 154.0f, 356.0f * norm, 22.0f, 4.0f);
             g.setColour(juce::Colours::white);
             g.drawText(tr(ru, "Transient Shaper: ", "Транзиент-шейпер: ") + (drDelta >= 0.0f ? "+" : "") +
-                           juce::String(drDelta, 1) + " dB",
+                           juce::String(drDelta, 1) + tr(ru, " dB", " дБ"),
                        442, 154, 280, 22, juce::Justification::left);
         }
         else
         {
             g.setColour(juce::Colour(0xff8e97a8));
-            g.drawText(tr(ru, "Ducking: N/A (Trigger Source)", "Дакинг: не применяется (источник)"), 442, 154, 320,
-                       22, juce::Justification::left);
+            g.drawText(tr(ru, "Ducking: N/A (Trigger Source)", "Дорожка управляет подавлением"), 442, 154, 320, 22,
+                       juce::Justification::left);
         }
 
         g.setColour(juce::Colour(0xffcfd6e2));
@@ -871,24 +986,26 @@ void HeavyMixMasterEditor::paintContent(juce::Graphics& g)
         int infoY = 188;
         if (isDuckedRole(currentRole))
         {
-            g.drawText(tr(ru, "Auto-Target Freq: ", "Целевая частота: ") +
-                           (freq > 0 ? juce::String(static_cast<int>(freq)) + " Hz" : juce::String("--")),
-                       434, infoY, 356, 18, juce::Justification::left);
+            g.drawText(
+                tr(ru, "Auto-Target Freq: ", "Целевая частота: ") +
+                    (freq > 0 ? juce::String(static_cast<int>(freq)) + tr(ru, " Hz", " Гц") : juce::String("--")),
+                434, infoY, 356, 18, juce::Justification::left);
             infoY += 20;
         }
         if (isRiffRole(currentRole))
         {
             g.setColour(std::abs(pmGr) > 0.5f ? juce::Colour(0xffff8a3d) : juce::Colour(0xffcfd6e2));
             g.drawText(tr(ru, "Palm-Mute ", "Палм-мьют ") + juce::String(int(processorRef.palmCenter.load())) +
-                           " Hz   " + juce::String(pmGr, 1) + " dB",
+                           tr(ru, " Hz   ", " Гц   ") + juce::String(pmGr, 1) + tr(ru, " dB", " дБ"),
                        434, infoY, 356, 18, juce::Justification::left);
             g.setColour(juce::Colour(0xffcfd6e2));
             infoY += 20;
         }
 
         const juce::String cleanText =
-            clean ? (tr(ru, "Auto Cleanup: HPF ", "Авто-очистка: HPF ") + juce::String(static_cast<int>(spec.hpfHz)) +
-                     " Hz | LPF " + juce::String(spec.lpfHz / 1000.0f, 1) + " kHz")
+            clean ? (tr(ru, "Auto Cleanup: HPF ", "Срез низа   ") + juce::String(static_cast<int>(spec.hpfHz)) +
+                     tr(ru, " Hz | LPF ", " Гц   /   срез верха   ") + juce::String(spec.lpfHz / 1000.0f, 1) +
+                     tr(ru, " kHz", " кГц"))
                   : tr(ru, "Auto Cleanup: OFF", "Авто-очистка: ВЫКЛ");
         g.drawText(cleanText, 434, infoY, 356, 18, juce::Justification::left);
         infoY += 20;
@@ -896,17 +1013,16 @@ void HeavyMixMasterEditor::paintContent(juce::Graphics& g)
         if (isGuitarRole(currentRole) || currentRole == TrackRole::SynthFX)
         {
             g.drawText(processorRef.getTotalNumOutputChannels() == 1 ? tr(ru, "Mode: Mono", "Режим: Моно")
-                       : msOn
-                           ? tr(ru, "Mode: Mid/Side (Mid 100% / Side 30%)", "Режим: Mid/Side (Mid 100% / Side 30%)")
-                           : tr(ru, "Mode: Linked Stereo (L/R)", "Режим: Стерео (L/R)"),
+                       : msOn ? tr(ru, "Mode: Mid/Side (Mid 100% / Side 30%)", "Центр 100% / края 30%")
+                              : tr(ru, "Mode: Linked Stereo (L/R)", "Связанное стерео"),
                        434, infoY, 356, 18, juce::Justification::left);
             infoY += 20;
         }
 
-        g.drawText(
-            tr(ru, "Auto-Level Trim: ", "Авто-Баланс (Master): ") +
-                (autoLvl ? ((autoDb >= 0.0f ? "+" : "") + juce::String(autoDb, 1) + " dB") : tr(ru, "OFF", "ВЫКЛ")),
-            434, infoY, 356, 18, juce::Justification::left);
+        g.drawText(tr(ru, "Auto-Level Trim: ", "Автоуровень мастера   ") +
+                       (autoLvl ? ((autoDb >= 0.0f ? "+" : "") + juce::String(autoDb, 1) + tr(ru, " dB", " дБ"))
+                                : tr(ru, "OFF", "ВЫКЛ")),
+                   434, infoY, 356, 18, juce::Justification::left);
 
         drawCard({16.0f, 316.0f, 788.0f, 280.0f},
                  tr(ru, "LIVE TRACK SPECTRUM (45 Hz - 8 kHz)", "СПЕКТР ДОРОЖКИ В РЕАЛЬНОМ ВРЕМЕНИ (45 Гц - 8 кГц)"));
@@ -939,8 +1055,8 @@ void HeavyMixMasterEditor::paintContent(juce::Graphics& g)
 
             g.setColour((isTargetBand || isPmBand) ? col : juce::Colour(0xff7d8594));
             g.setFont(juce::FontOptions(10.0f, (isTargetBand || isPmBand) ? juce::Font::bold : juce::Font::plain));
-            g.drawText(kFreqLabels[b], static_cast<int>(x - 2), 566, static_cast<int>(barW + 4), 16,
-                       juce::Justification::centred);
+            g.drawText((ru ? juce::String(int(kBandCentersHz[b])) : juce::String(kFreqLabels[b])),
+                       static_cast<int>(x - 2), 566, static_cast<int>(barW + 4), 16, juce::Justification::centred);
         }
     }
 }
@@ -964,9 +1080,9 @@ void HeavyMixMasterEditor::layoutContent()
     }
     scope.setBounds(288, 124, 120, 21);
     classic.setBounds(28, 240, 154, 25);
-    quality.setBounds(26, 614, 122, 25);
-    widthLabel.setBounds(154, 614, 57, 25);
-    widthKnob.setBounds(211, 614, 228, 25);
+    quality.setBounds(23, 614, 141, 25);
+    widthLabel.setBounds(164, 614, 68, 25);
+    widthKnob.setBounds(232, 614, 207, 25);
     calibrate.setBounds(451, 614, 159, 25);
     referenceBtn.setBounds(618, 614, 140, 25);
     clearRef.setBounds(764, 614, 30, 25);
@@ -979,15 +1095,14 @@ void HeavyMixMasterEditor::layoutContent()
     gritKnob.setBounds(352, 614, 176, 25);
     sepLabel.setBounds(538, 614, 72, 25);
     sepKnob.setBounds(610, 614, 182, 25);
-    roleBox.setBounds(202, 14, 124, 26);
-    groupBox.setBounds(330, 14, 74, 26);
-    presetBox.setBounds(408, 14, 110, 26);
-    savePresetBtn.setBounds(522, 14, 40, 26);
-    loadPresetBtn.setBounds(566, 14, 40, 26);
-    zoomBtn.setBounds(610, 14, 42, 26);
-    langButton.setBounds(656, 14, 30, 26);
-    bypassToggle.setBounds(690, 14, 114, 26);
-
+    roleBox.setBounds(16, 19, 170, 29);
+    groupBox.setBounds(192, 19, 96, 29);
+    presetBox.setBounds(294, 19, 137, 29);
+    savePresetBtn.setBounds(438, 19, 88, 29);
+    loadPresetBtn.setBounds(531, 19, 84, 29);
+    zoomBtn.setBounds(622, 19, 56, 29);
+    langButton.setBounds(683, 19, 40, 29);
+    bypassToggle.setBounds(728, 19, 78, 29);
     // Master Hub: Левая колонка (10 слайдеров)
     auto placeLeft = [](int y, juce::Label& lbl, juce::Slider& sld)
     {
@@ -1029,7 +1144,7 @@ void HeavyMixMasterEditor::layoutContent()
     placeRight(270, limDriveLabel, limDriveSlider);
     placeRight(300, ceilingLabel, ceilingSlider);
 
-    resetLufsBtn.setBounds(754, 356, 38, 18);
+    resetLufsBtn.setBounds(742, 356, 52, 21);
     analyzerModeBtn.setBounds(650, 479, 142, 20);
 
     // Satellite: Локальное управление
@@ -1087,7 +1202,8 @@ void HeavyMixMasterEditor::badgeClick(const juce::MouseEvent& event)
 
 void HeavyMixMasterEditor::loadReference()
 {
-    fileChooser = std::make_unique<juce::FileChooser>("Reference", juce::File{}, "*.wav;*.aif;*.aiff;*.flac");
+    fileChooser = std::make_unique<juce::FileChooser>(tr(lastLang == 1, "Reference", "Выберите референс"),
+                                                      juce::File{}, "*.wav;*.aif;*.aiff;*.flac");
     fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles |
                                  juce::FileBrowserComponent::canSelectMultipleItems,
                              [this](const juce::FileChooser& fc)
@@ -1110,12 +1226,12 @@ void HeavyMixMasterEditor::updateTools()
         panel.sync();
     hearCut.setButtonText(tr(ru, "Hold: removed resonances", "Удерживать · вырезы"));
     hearAdded.setButtonText(tr(ru, "Hold: added harmonics", "Удерживать · гармоники"));
-    showTools.setButtonText(tr(ru, "TOOLS", "АНАЛИЗ"));
+
     auto& cal = processorRef.calibration;
     const int status = cal.state.load();
     const bool busy = status == Calibration::recording || status == Calibration::requested;
     calibrate.setEnabled(!busy);
-    calibrate.setButtonText(busy ? "CAL  " + juce::String(cal.percent.load()) + "%"
+    calibrate.setButtonText(busy ? tr(ru, "Scan  ", "Замер  ") + juce::String(cal.percent.load()) + "%"
                             : status == Calibration::noSignal ? tr(ru, "RETRY / NO SIGNAL", "ПОВТОР / НЕТ СИГНАЛА")
                                                               : tr(ru, "AUTO-CALIBRATE", "АВТОКАЛИБРОВКА"));
     if (refJob && refJob->state.load() != 0)
@@ -1129,7 +1245,8 @@ void HeavyMixMasterEditor::updateTools()
             lastLang = -1;
         }
         else
-            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Reference",
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                   tr(ru, "Reference", "Референс"),
                                                    tr(ru, "No usable audio.", "Не удалось прочитать аудиосигнал."));
         refJob.reset();
     }
@@ -1151,8 +1268,7 @@ void HeavyMixMasterEditor::paintInspector(juce::Graphics& g, const MixGroupBus& 
     if (currentRole == TrackRole::MasterHub)
     {
         if (quality.getSelectedId() == 2 || quality.getSelectedId() == 4)
-            g.drawText(quality.getSelectedId() == 2 ? "1x OS" : "4x OS", 619, 124, 67, 22,
-                       juce::Justification::centred);
+            g.drawText(quality.getSelectedId() == 2 ? "1x" : "4x", 619, 124, 67, 22, juce::Justification::centred);
         int x = 26;
         for (auto role : {TrackRole::Bass, TrackRole::RiffGuitar1, TrackRole::RiffGuitar2, TrackRole::SoloGuitar,
                           TrackRole::SynthFX})
@@ -1163,12 +1279,12 @@ void HeavyMixMasterEditor::paintInspector(juce::Graphics& g, const MixGroupBus& 
             g.setColour(juce::Colour(0xff2a2e37));
             g.fillRoundedRectangle(float(x), 648, 147, 37, 4);
             g.setColour(cut ? juce::Colour(0xffff8a3d) : juce::Colour(0xffa0a9b5));
-            juce::String name(roleNames[size_t(role)]);
+            auto name = hmmui::badge(size_t(role), ru);
             if (cut)
-                name += "  <  " + juce::String(roleNames[src]);
+                name += "  <  " + hmmui::badge(src, ru);
             g.drawText(name, x, 650, 147, 15, juce::Justification::centred);
-            g.drawText(cut ? juce::String(int(channel.freq.load())) + " Hz   " +
-                                 juce::String(channel.duckGrDb.load(), 1) + " dB"
+            g.drawText(cut ? juce::String(int(channel.freq.load())) + tr(ru, " Hz   ", " Гц   ") +
+                                 juce::String(channel.duckGrDb.load(), 1) + tr(ru, " dB", " дБ")
                            : "--",
                        x, 666, 147, 16, juce::Justification::centred);
             x += 155;
@@ -1182,17 +1298,69 @@ void HeavyMixMasterEditor::paintInspector(juce::Graphics& g, const MixGroupBus& 
     if (!bass && !isGuitarRole(currentRole) && currentRole != TrackRole::Vocals)
         g.drawText(tr(ru, "SATELLITE  /  TRIGGER SOURCE", "СПУТНИК  /  ИСТОЧНИК"), 28, 615, 700, 25,
                    juce::Justification::left);
-    juce::String status = juce::String(roleNames[size_t(currentRole)]) + "   x" + juce::String(channel.count.load());
+    juce::String status = hmmui::badge(size_t(currentRole), ru) + "   x" + juce::String(channel.count.load());
     if (cmd)
-        status += cmd == 1 ? "   /   HUB BYPASS" : "   /   HUB DELTA";
+        status += cmd == 1 ? tr(ru, "   /   HUB BYPASS", "   /   ОБХОД С МАСТЕРА")
+                           : tr(ru, "   /   HUB DELTA", "   /   ВЫРЕЗ С МАСТЕРА");
     if (src && src < kNumRoles)
-        status += "   <   " + juce::String(roleNames[src]) + "   " +
-                  juce::String(int(processorRef.activeConflictFreqHz.load())) + " Hz";
+        status += "   <   " + hmmui::badge(src, ru) + "   " +
+                  juce::String(int(processorRef.activeConflictFreqHz.load())) + tr(ru, " Hz", " Гц");
     if (isGuitarRole(currentRole) || currentRole == TrackRole::Vocals)
-        status += "    /    FIZZ  " + juce::String(processorRef.fizzCut.load(), 1) + " dB";
+        status += tr(ru, "    /    FIZZ  ", "    /    РЕЗКОСТЬ  ") + juce::String(processorRef.fizzCut.load(), 1) +
+                  tr(ru, " dB", " дБ");
     if (!bus.owner.load())
         status += tr(ru, "  /  NO HUB", "  /  НЕТ МАСТЕРА");
     if (processorRef.slotFull)
         status = tr(ru, "GROUP FULL (64)", "ГРУППА ЗАПОЛНЕНА (64)");
     g.drawText(status, 28, 652, 764, 28, juce::Justification::left);
+}
+
+void HeavyMixMasterEditor::updateNavigation()
+{
+    auto& bus = processorRef.mixBus->group(std::clamp(groupBox.getSelectedId() - 1, 0, 3));
+    int n = 0;
+    for (auto& channel : bus.channels)
+        n += channel.count.load();
+    int page = engineBox.isVisible()    ? 1
+               : studioView.isVisible() ? studioView.selectedPage()
+               : panel.isVisible()      ? 10 + panel.selectedPage()
+                                        : 0;
+    navigation.sync(lastLang == 1, currentRole, page, n, bus.owner.load() != nullptr);
+}
+void HeavyMixMasterEditor::navigate(int page)
+{
+    updateNavigation();
+    if (page == navigation.page)
+        return;
+    if (panel.isVisible())
+        panel.dismiss();
+    if (studioView.isVisible())
+        studioView.close();
+    const bool master = currentRole == TrackRole::MasterHub;
+    engineBox.setVisible(!master && page == 1);
+    updateEngine();
+    if (master)
+    {
+        if (page > 0 && page <= 9)
+            studioView.open(Studio::pages[page - 1]);
+        if (page >= 10 && page <= 13)
+            panel.open(page - 10);
+    }
+    updateNavigation();
+    contentView.repaint();
+}
+bool HeavyMixMasterEditor::keyPressed(const juce::KeyPress& key)
+{
+    int k = key.getKeyCode();
+    if (k == juce::KeyPress::escapeKey)
+    {
+        navigate(0);
+        return true;
+    }
+    if (currentRole == TrackRole::MasterHub && k >= '1' && k <= '9' && !key.getModifiers().isAnyModifierKeyDown())
+    {
+        navigate(k - '0');
+        return true;
+    }
+    return false;
 }
